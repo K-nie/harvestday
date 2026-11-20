@@ -1,4 +1,4 @@
-# Harvest (Phase 1 prototype)
+# HarvestDay (Phase 1 prototype)
 
 An installable, offline-first web app (PWA) that tells a maize farmer:
 
@@ -34,7 +34,7 @@ npm install
 npm run cap:sync      # copies the web app into www/ and into both native projects
 ```
 
-App id: `org.harvest.maize` (change it in `capacitor.config.json` before the first store upload; it can't change afterwards). Location and camera permission texts are in `android/app/src/main/AndroidManifest.xml` and `ios/App/App/Info.plist`.
+App id: `org.harvestday.app` (change it in `capacitor.config.json` before the first store upload; it can't change afterwards). Location and camera permission texts are in `android/app/src/main/AndroidManifest.xml` and `ios/App/App/Info.plist`.
 
 ## How the estimate works
 
@@ -66,6 +66,7 @@ CHIRPS rainfall has no browser API, so it comes with the Phase 2 server. Weather
 
 ```
 index.html, css/app.css      screens
+brand/                       logo (mother farming with a maize cob), app icon, lockup
 js/app.js                    UI: Home, Log, Plan, Ask, field setup
 js/engine.js                 estimation engine (pure functions)
 js/data.js                   API calls and offline cache
