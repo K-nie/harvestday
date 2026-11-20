@@ -1,0 +1,63 @@
+# Maize Maturity (Phase 1 prototype)
+
+An installable, offline-first web app (PWA) that tells a maize farmer:
+
+- **When the crop will be mature**, as a range with a confidence level, for a variety nobody has calibrated.
+- **When to harvest**, using grain dry-down and the 16-day rain forecast (or past years' rain when harvest is further out).
+- **When and what to plant**, by testing sowing dates every 2 weeks for the next 12 months against 10+ past seasons at the field's location.
+- **Heat and drought alerts at flowering**: 35 °C and soil-water stress during the flowering window.
+
+The range narrows as the farmer logs emergence, leaf counts, tasselling/silking and maturity.
+
+## Run it
+
+It is a static site with no build step and no API keys.
+
+```bash
+python3 -m http.server 8000     # then open http://localhost:8000
+```
+
+GPS and installing to the home screen need HTTPS, so deploy with GitHub Pages (Settings → Pages → Deploy from branch → `main` / root) or any static host.
+
+## How the estimate works
+
+| Piece | Phase 1 method | Where |
+|---|---|---|
+| Thermal time | Growing degree days, base 10 °C, capped at 30 °C | `js/engine.js` `gdd` |
+| Prior | Thermal time to black layer by maturity class (early 1200, medium 1400, late 1600, very late 1800 °C·d; mixture when unknown) | `CLASSES` |
+| Future weather | Observed → 16-day forecast → each of the last 10 years for the same dates | `buildScenarios` |
+| Updating | 2000 Monte Carlo samples (variety thermal need, local thermal bias, silking ratio, emergence) re-weighted by each log | `estimate` |
+| Harvest window | Dry-down from ~32 % to 20 % grain moisture; best 3-day dry stretch | `harvestWindow` |
+| Flowering stress | Forecast days ≥ 35 °C; FAO-56 style soil bucket with SoilGrids water holding | `floweringRisk`, `waterBalance` |
+| Planting advice | Establishment rain, heat and dry soil at flowering, rain ending in grain fill, per past year | `plantingAdvice` |
+| Ask | Rule-based plain-language answers from the estimate | `answer` |
+
+The class priors and the variety list are **placeholders** until they are fitted to variety trial data (CIMMYT, national catalogues). Phase 1's "done when" is a back-test on that data: the 80 % range should contain the true date at least 80 % of the time, with under 7 days error once flowering is logged.
+
+## Data sources (called from the phone, no server)
+
+| Data | Source |
+|---|---|
+| 16-day forecast incl. rain probability and ET₀ | [Open-Meteo forecast](https://open-meteo.com/en/docs) |
+| Observed weather since sowing and 11 years of history | [Open-Meteo historical](https://open-meteo.com/en/docs/historical-weather-api) (ERA5 / ERA5-Land) |
+| Backup history | [NASA POWER](https://power.larc.nasa.gov/docs/services/api/) daily, agroclimatology |
+| Soil texture → water holding | [ISRIC SoilGrids v2](https://rest.isric.org) |
+
+CHIRPS rainfall has no browser API, so it comes with the Phase 2 server. Weather is cached on the phone for offline use. If the services can't be reached and nothing is cached, the app shows **simulated** weather with a clear banner, so it still demonstrates the flow.
+
+## Files
+
+```
+index.html, css/app.css      screens
+js/app.js                    UI: Home, Log, Plan, Ask, field setup
+js/engine.js                 estimation engine (pure functions)
+js/data.js                   API calls and offline cache
+js/simulate.js               simulated weather fallback
+js/store.js                  fields and logs on the device
+sw.js, manifest.webmanifest  offline install
+test/                        engine tests (node --test test/engine.test.mjs), UI smoke test (Playwright)
+```
+
+## Not in Phase 1 yet
+
+SMS/USSD delivery (the app offers a copyable SMS text), extension-officer multi-farm view, the photo stage model (photos are saved now to build a training set), local-language voice, satellite check, partner dashboard.

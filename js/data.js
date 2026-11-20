@@ -1,0 +1,135 @@
+// Weather and soil data for a field's GPS location, with an offline cache.
+// Sources (all free, no API key, browser-callable):
+//   Forecast, 16 days ........ Open-Meteo forecast API
+//   Observed + 10-yr history . Open-Meteo historical API (ERA5 / ERA5-Land reanalysis)
+//   Fallback history ......... NASA POWER daily API (agroclimatology community)
+//   Soil texture ............. ISRIC SoilGrids v2.0
+// CHIRPS rainfall has no browser API; it comes in with the Phase 2 server.
+import { addDays, awcFromTexture } from './engine.js';
+import { simulatedWeather } from './simulate.js';
+
+const OM_FORECAST = 'https://api.open-meteo.com/v1/forecast';
+const OM_ARCHIVE = 'https://archive-api.open-meteo.com/v1/archive';
+const POWER = 'https://power.larc.nasa.gov/api/temporal/daily/point';
+const SOILGRIDS = 'https://rest.isric.org/soilgrids/v2.0/properties/query';
+const CACHE_KEY = 'mm.wx.';
+const MAX_AGE_H = 6;
+
+async function getJSON(url, timeoutMs = 25000) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const r = await fetch(url, { signal: ctl.signal });
+    if (!r.ok) throw new Error(`${new URL(url).host} answered ${r.status}`);
+    return await r.json();
+  } finally { clearTimeout(t); }
+}
+
+const r2 = (x) => Math.round(x * 100) / 100;
+
+async function fetchForecast(lat, lon) {
+  const u = `${OM_FORECAST}?latitude=${lat}&longitude=${lon}&timezone=auto&past_days=14&forecast_days=16` +
+    '&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,et0_fao_evapotranspiration';
+  const j = await getJSON(u);
+  const d = j.daily, out = {};
+  const today = j.daily.time[14];
+  d.time.forEach((t, i) => {
+    out[t] = {
+      tmax: d.temperature_2m_max[i], tmin: d.temperature_2m_min[i], rain: d.precipitation_sum[i] ?? 0,
+      pop: d.precipitation_probability_max?.[i], et0: d.et0_fao_evapotranspiration?.[i],
+      src: t > today ? 'fcst' : 'obs',
+    };
+  });
+  return { days: out, today, elevation: j.elevation, tz: j.timezone };
+}
+
+async function fetchArchive(lat, lon, start, end) {
+  const u = `${OM_ARCHIVE}?latitude=${lat}&longitude=${lon}&start_date=${start}&end_date=${end}&timezone=auto` +
+    '&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,et0_fao_evapotranspiration';
+  const j = await getJSON(u, 45000);
+  const d = j.daily, out = {};
+  d.time.forEach((t, i) => {
+    if (d.temperature_2m_max[i] == null) return;
+    out[t] = { tmax: d.temperature_2m_max[i], tmin: d.temperature_2m_min[i], rain: d.precipitation_sum[i] ?? 0, et0: d.et0_fao_evapotranspiration[i], src: 'obs' };
+  });
+  return out;
+}
+
+async function fetchPower(lat, lon, start, end) {
+  const f = (s) => s.replaceAll('-', '');
+  const u = `${POWER}?parameters=T2M_MAX,T2M_MIN,PRECTOTCORR&community=AG&longitude=${lon}&latitude=${lat}&start=${f(start)}&end=${f(end)}&format=JSON`;
+  const j = await getJSON(u, 60000);
+  const p = j.properties.parameter, out = {};
+  for (const k of Object.keys(p.T2M_MAX)) {
+    const tmax = p.T2M_MAX[k], tmin = p.T2M_MIN[k], rain = p.PRECTOTCORR[k];
+    if (tmax <= -999 || tmin <= -999) continue;
+    out[`${k.slice(0, 4)}-${k.slice(4, 6)}-${k.slice(6)}`] = { tmax, tmin, rain: rain <= -999 ? 0 : rain, src: 'obs' };
+  }
+  return out;
+}
+
+async function fetchSoil(lat, lon) {
+  const u = `${SOILGRIDS}?lon=${lon}&lat=${lat}&property=clay&property=sand&property=soc&depth=0-5cm&depth=5-15cm&depth=15-30cm&depth=30-60cm&value=mean`;
+  const j = await getJSON(u, 30000);
+  const avg = (name) => {
+    const layer = j.properties.layers.find((l) => l.name === name);
+    if (!layer) return null;
+    const vals = layer.depths.map((d) => d.values.mean).filter((v) => v != null);
+    if (!vals.length) return null;
+    return vals.reduce((a, b) => a + b, 0) / vals.length / layer.unit_measure.d_factor;
+  };
+  const clay = avg('clay'), sand = avg('sand'), soc = avg('soc'); // %, %, g/kg
+  if (clay == null || sand == null) throw new Error('No soil data at this point');
+  const som = soc != null ? (soc / 10) * 1.72 : 1.5;
+  return { clay: r2(clay), sand: r2(sand), som: r2(som), awc: Math.round(awcFromTexture(sand, clay, som)), src: 'ISRIC SoilGrids' };
+}
+
+function cacheGet(key) {
+  try { const v = localStorage.getItem(CACHE_KEY + key); return v ? JSON.parse(v) : null; } catch { return null; }
+}
+function cacheSet(key, val) {
+  try { localStorage.setItem(CACHE_KEY + key, JSON.stringify(val)); } catch { /* storage full or blocked */ }
+}
+
+// Returns { daily, soil, today, sources, fetchedAt, offline, simulated, warnings }
+export async function loadWeather(field, { force = false, allowSimulated = true } = {}) {
+  const lat = (+field.lat).toFixed(3), lon = (+field.lon).toFixed(3);
+  const key = `${lat},${lon},${field.sowing}`;
+  const cached = cacheGet(key);
+  const fresh = cached && !cached.simulated && (Date.now() - cached.fetchedAt) / 3.6e6 < MAX_AGE_H;
+  if (fresh && !force) return { ...cached, offline: false, fromCache: true };
+
+  const warnings = [];
+  const sources = [];
+  try {
+    const fc = await fetchForecast(lat, lon);
+    const today = fc.today;
+    const histEnd = addDays(today, -7);
+    const earliest = field.sowing < today ? field.sowing : today;
+    const histStart = `${+earliest.slice(0, 4) - 11}${earliest.slice(4)}`;
+    let hist;
+    try { hist = await fetchArchive(lat, lon, histStart, histEnd); sources.push('Open-Meteo historical (ERA5)'); }
+    catch (e) {
+      warnings.push(`Open-Meteo history failed (${e.message}); using NASA POWER.`);
+      hist = await fetchPower(lat, lon, histStart, histEnd); sources.push('NASA POWER');
+    }
+    sources.push('Open-Meteo forecast');
+    const daily = { ...hist, ...fc.days };
+    let soil;
+    try { soil = await fetchSoil(lat, lon); sources.push('ISRIC SoilGrids'); }
+    catch (e) { soil = { awc: 140, src: 'default loam' }; warnings.push(`Soil data unavailable (${e.message}); assuming a loam soil.`); }
+    const out = { daily, soil, today, elevation: fc.elevation, sources, warnings, fetchedAt: Date.now(), simulated: false };
+    cacheSet(key, out);
+    return { ...out, offline: false };
+  } catch (e) {
+    if (cached) return { ...cached, offline: !cached.simulated, error: e.message };
+    if (!allowSimulated) throw e;
+    const today = new Date().toISOString().slice(0, 10);
+    const sim = simulatedWeather({ lat: +lat, lon: +lon, today, sowing: field.sowing });
+    return { ...sim, today, simulated: true, error: e.message, fetchedAt: Date.now(), sources: ['Simulated weather'], warnings: [] };
+  }
+}
+
+export function reverseLabel(lat, lon) {
+  return `${Math.abs(lat).toFixed(3)}°${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lon).toFixed(3)}°${lon >= 0 ? 'E' : 'W'}`;
+}
