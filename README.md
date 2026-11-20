@@ -17,7 +17,7 @@ It is a static site with no build step and no API keys.
 python3 -m http.server 8000     # then open http://localhost:8000
 ```
 
-GPS and installing to the home screen need HTTPS, so deploy with GitHub Pages (Settings → Pages → Deploy from branch → `main` / root) or any static host.
+GPS and installing to the home screen need HTTPS, so deploy with GitHub Pages (Settings → Pages → Source: GitHub Actions; the `pages.yml` workflow publishes on every push) or any static host.
 
 ## Android and iOS
 
