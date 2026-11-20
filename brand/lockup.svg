@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360"><rect width="1200" height="360" fill="#0e2216"/>
+<g transform="translate(40 30) scale(.586)">
+  <defs>
+    <clipPath id="c"><circle cx="256" cy="256" r="240"/></clipPath>
+    <pattern id="kitenge" width="28" height="28" patternUnits="userSpaceOnUse">
+      <rect width="28" height="28" fill="#2f7d45"/>
+      <circle cx="14" cy="14" r="7" fill="#c6f36b"/><circle cx="14" cy="14" r="3" fill="#f3c74a"/>
+      <path d="M0 0l6 6M28 0l-6 6M0 28l6-6M28 28l-6-6" stroke="#c6f36b" stroke-width="2"/>
+    </pattern>
+    <pattern id="wrap" width="22" height="22" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">
+      <rect width="22" height="22" fill="#ff7b47"/><path d="M0 11h22" stroke="#f3c74a" stroke-width="5"/><circle cx="11" cy="11" r="2.5" fill="#7a2e12"/>
+    </pattern>
+  </defs>
+  <circle cx="256" cy="256" r="248" fill="#c6f36b"/>
+  <g clip-path="url(#c)">
+    <rect width="512" height="512" fill="#163020"/>
+    <circle cx="380" cy="130" r="54" fill="#f3c74a" opacity=".9"/>
+    <!-- field -->
+    <path d="M0 400 Q256 350 512 400 V512 H0z" fill="#2f5a33"/>
+    <g stroke="#7cc46a" stroke-width="5" stroke-linecap="round" opacity=".7"><path d="M40 512L150 392M120 512L200 386M200 512L240 382M290 512L280 382M370 512L320 386M450 512L362 392"/></g>
+    <!-- maize stalks behind -->
+    <g fill="none" stroke="#7cc46a" stroke-width="7" stroke-linecap="round">
+      <path d="M70 420V210"/><path d="M70 330q-40-20-52-58M70 290q36-24 44-62M70 250q-30-16-38-44"/>
+      <path d="M450 420V230"/><path d="M450 340q40-18 52-56M450 300q-36-22-42-60"/>
+    </g>
+    <g stroke="#f3c74a" stroke-width="4" stroke-linecap="round"><path d="M70 210v-26M70 196l-12-12M70 196l12-12M450 230v-24M450 216l-11-11M450 216l11-11"/></g>
+    <!-- baby on back, peeking over her left shoulder -->
+    <circle cx="338" cy="232" r="38" fill="#4a2a17"/>
+    <path d="M304 222q34-40 70-6q-8-22-34-26q-26 0-36 32z" fill="#1e120a"/>
+    <path d="M324 238q4 4 8 0M344 238q4 4 8 0" stroke="#1e120a" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+    <path d="M330 252q8 7 16 0" stroke="#1e120a" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+    <!-- body / dress -->
+    <path d="M150 512 Q150 340 256 318 Q362 340 362 512z" fill="url(#kitenge)"/>
+    <!-- carrying cloth over shoulder and across chest -->
+    <path d="M300 262 Q372 262 392 330 L392 512 L330 512 Q350 400 300 360 Q248 330 196 390 L182 360 Q240 290 300 262z" fill="url(#wrap)"/>
+    <!-- neck -->
+    <path d="M232 268h48v52q-24 16-48 0z" fill="#6b3f26"/>
+    <!-- raised arm holding a maize cob -->
+    <path d="M176 360 Q132 330 132 262" stroke="#6b3f26" stroke-width="34" stroke-linecap="round" fill="none"/>
+    <ellipse cx="184" cy="356" rx="30" ry="26" fill="url(#kitenge)"/>
+    <g transform="rotate(-14 128 200)">
+      <path d="M112 252 q-26 -40 -6 -86 q8 40 16 56z" fill="#7cc46a"/>
+      <path d="M144 252 q26 -40 6 -86 q-8 40 -16 56z" fill="#5aa34f"/>
+      <ellipse cx="128" cy="196" rx="20" ry="56" fill="#f3c74a"/>
+      <g fill="#d9a41f"><circle cx="120" cy="160" r="3.4"/><circle cx="134" cy="160" r="3.4"/><circle cx="120" cy="176" r="3.4"/><circle cx="134" cy="176" r="3.4"/><circle cx="120" cy="192" r="3.4"/><circle cx="134" cy="192" r="3.4"/><circle cx="120" cy="208" r="3.4"/><circle cx="134" cy="208" r="3.4"/><circle cx="120" cy="224" r="3.4"/><circle cx="134" cy="224" r="3.4"/></g>
+    </g>
+    <circle cx="132" cy="258" r="20" fill="#6b3f26"/>
+    <!-- head -->
+    <ellipse cx="256" cy="214" rx="60" ry="68" fill="#6b3f26"/>
+    <circle cx="198" cy="222" r="11" fill="#6b3f26"/><circle cx="314" cy="222" r="11" fill="#6b3f26"/>
+    <circle cx="198" cy="240" r="8" fill="none" stroke="#f3c74a" stroke-width="4"/><circle cx="314" cy="240" r="8" fill="none" stroke="#f3c74a" stroke-width="4"/>
+    <!-- headwrap -->
+    <path d="M192 196 Q186 108 256 104 Q330 102 322 196 Q296 160 256 162 Q216 160 192 196z" fill="#f3c74a"/>
+    <path d="M220 112 Q256 40 300 96 Q334 70 330 132 Q300 104 262 110z" fill="#ff7b47"/>
+    <path d="M200 160 Q256 132 314 160" stroke="#ff7b47" stroke-width="6" fill="none"/>
+    <path d="M206 140 Q256 116 306 140" stroke="#2f7d45" stroke-width="5" fill="none"/>
+    <!-- face -->
+    <path d="M226 212q10-9 20 0M266 212q10-9 20 0" stroke="#24140b" stroke-width="5" fill="none" stroke-linecap="round"/>
+    <path d="M234 246 Q256 266 278 246" stroke="#24140b" stroke-width="5" fill="none" stroke-linecap="round"/>
+    <circle cx="224" cy="236" r="9" fill="#a3543a" opacity=".55"/><circle cx="288" cy="236" r="9" fill="#a3543a" opacity=".55"/>
+    <path d="M252 222q4 12 0 18" stroke="#4a2a17" stroke-width="3" fill="none" stroke-linecap="round"/>
+  </g>
+  <circle cx="256" cy="256" r="240" fill="none" stroke="#c6f36b" stroke-width="10"/>
+
+</g>
+<text x="380" y="200" font-family="Outfit, sans-serif" font-size="128" font-weight="500" fill="#f1f6ec" letter-spacing="-3">Harvest<tspan fill="#c6f36b">Day</tspan></text>
+<text x="386" y="262" font-family="Outfit, sans-serif" font-size="36" font-weight="300" fill="#b8c9b0">Know the day your maize is ready</text></svg>
