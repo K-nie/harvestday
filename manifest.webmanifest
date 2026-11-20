@@ -1,12 +1,12 @@
 {
-  "name": "Harvest",
-  "short_name": "Harvest",
+  "name": "HarvestDay",
+  "short_name": "HarvestDay",
   "description": "Know when your maize will be ready, when to harvest, and when heat or drought threatens flowering.",
   "start_url": "./#home",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#eceee6",
-  "theme_color": "#1b201c",
+  "background_color": "#0e2216",
+  "theme_color": "#0e2216",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },

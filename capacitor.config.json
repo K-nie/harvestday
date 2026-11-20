@@ -1,8 +1,8 @@
 {
-  "appId": "org.harvest.maize",
-  "appName": "Harvest",
+  "appId": "org.harvestday.app",
+  "appName": "HarvestDay",
   "webDir": "www",
-  "backgroundColor": "#1b201c",
+  "backgroundColor": "#0e2216",
   "android": { "allowMixedContent": false },
   "ios": { "contentInset": "never" }
 }
