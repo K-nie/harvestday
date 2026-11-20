@@ -2,41 +2,40 @@ import * as E from './engine.js';
 import { loadWeather, reverseLabel } from './data.js';
 import * as Store from './store.js';
 
+export const APP_NAME = 'Harvest';
+
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (iso, opts = { day: 'numeric', month: 'short' }) => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-GB', { ...opts, timeZone: 'UTC' });
 const fmtRange = (a, b) => `${fmt(a)} – ${fmt(b)}`;
 const pct = (x) => `${Math.round(x * 100)}%`;
 const localToday = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+const an = (w) => (/^[aeiou]/i.test(w) ? `an ${w}` : `a ${w}`);
 
 const LOG_TYPES = {
-  emergence: 'Seedlings came up',
-  leaves: 'Leaf count',
-  tassel: 'Tassels showing',
-  silk: 'Silks showing',
-  maturity: 'Black layer (mature)',
-  harvest: 'Harvested',
-  photo: 'Photo',
-  note: 'Note',
+  emergence: ['Seedlings up', 'Most plants broke the soil'],
+  leaves: ['Leaf count', 'Leaves with a visible collar'],
+  tassel: ['Tassels', 'Tassels on most plants'],
+  silk: ['Silks', 'Silks on half the plants'],
+  maturity: ['Black layer', 'Dark line at kernel base'],
+  harvest: ['Harvested', 'The day you harvested'],
+  note: ['Note', 'Anything else'],
+  photo: ['Photo', ''],
 };
 
 let state = Store.load();
 const ctx = { wx: null, est: null, risk: null, harvest: null, advice: null, error: null, loading: false, chat: [] };
 
 function active() { return state.fields.find((f) => f.id === state.activeId) || state.fields[0] || null; }
-function persist() { if (!Store.save(state)) toast('Could not save on this device. Storage may be full.'); }
+function persist() { if (!Store.save(state)) toast('Could not save on this phone. Storage may be full.'); }
 
 // ---------- computing ----------
 async function refresh({ force = false } = {}) {
   const f = active();
   if (!f) { render(); return; }
   ctx.loading = true; ctx.error = null; render();
-  try {
-    ctx.wx = await loadWeather(f, { force });
-    compute();
-  } catch (e) {
-    ctx.error = e.message;
-  }
+  try { ctx.wx = await loadWeather(f, { force }); compute(); }
+  catch (e) { ctx.error = e.message; }
   ctx.loading = false;
   render();
 }
@@ -45,30 +44,34 @@ function compute() {
   const f = active();
   if (!f || !ctx.wx) return;
   const today = ctx.wx.today || localToday();
-  const logs = f.logs.filter((l) => l.type in { emergence: 1, leaves: 1, tassel: 1, silk: 1, maturity: 1 });
+  const logs = f.logs.filter((l) => ['emergence', 'leaves', 'tassel', 'silk', 'maturity'].includes(l.type));
   try {
     ctx.est = E.estimate({ field: f, logs, daily: ctx.wx.daily, today });
     ctx.risk = E.floweringRisk(ctx.est, { awc: ctx.wx.soil?.awc });
     ctx.harvest = E.harvestWindow(ctx.est);
     ctx.error = null;
   } catch (e) { ctx.est = null; ctx.error = e.message; }
-  ctx.advice = null; // computed lazily on the Plan tab
+  ctx.advice = null;
+}
+function advice() {
+  if (!ctx.advice && ctx.wx) ctx.advice = E.plantingAdvice({ daily: ctx.wx.daily, fromIso: ctx.wx.today || localToday(), awc: ctx.wx.soil?.awc });
+  return ctx.advice;
 }
 
-// ---------- rendering ----------
+// ---------- render ----------
 function render() {
-  const route = (location.hash.slice(1) || 'home');
+  const route = location.hash.slice(1) || 'home';
   document.querySelectorAll('.tabs a').forEach((a) => {
     if (a.dataset.tab === route) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
   const f = active();
   $('#fs-name').textContent = f ? f.name : 'Add a field';
-  $('#net').textContent = !navigator.onLine ? 'Offline' : ctx.wx?.simulated ? 'Simulated weather' : ctx.wx ? `Updated ${ago(ctx.wx.fetchedAt)}` : '';
   const v = $('#view');
   if (!f) { v.innerHTML = viewWelcome(); bindWelcome(); return; }
   const views = { home: viewHome, log: viewLog, plan: viewPlan, ask: viewAsk };
-  v.innerHTML = (views[route] || viewHome)(f);
-  (binders[route] || binders.home)(f);
+  v.innerHTML = notices() + (views[route] || viewHome)(f);
+  bindCommon(f);
+  binders[route]?.(f);
 }
 
 function ago(t) {
@@ -79,222 +82,302 @@ function ago(t) {
   return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
 }
 
-function banners() {
+function notices() {
   const out = [];
   const f = active();
-  if (f?.example) out.push(`<div class="banner info">This is an example field so you can see how the app works. <a href="#" data-act="new-field">Add your own field</a>.</div>`);
-  if (ctx.wx?.simulated) out.push(`<div class="banner">Showing simulated weather because the weather services could not be reached (${esc(ctx.wx.error || 'no connection')}). Dates below are for demonstration only. <a href="#" data-act="retry">Try again</a></div>`);
-  else if (ctx.wx?.offline) out.push(`<div class="banner">You are offline. Showing weather saved ${ago(ctx.wx.fetchedAt)}.</div>`);
-  for (const w of ctx.wx?.warnings || []) out.push(`<div class="banner">${esc(w)}</div>`);
-  return out.join('');
+  if (ctx.wx?.simulated) out.push(`<span class="tag">Demo</span>Simulated weather. The weather services could not be reached, so these dates only show how the app works. <a href="#" data-act="retry">Try again</a>`);
+  else if (!navigator.onLine || ctx.wx?.offline) out.push(`<span class="tag">Offline</span>Using weather saved ${ago(ctx.wx.fetchedAt)}.`);
+  if (f?.example) out.push(`<b>Example field.</b> <a href="#" data-act="new-field">Add your own field</a>`);
+  for (const w of ctx.wx?.warnings || []) out.push(esc(w));
+  if (!out.length) return '';
+  return `<div class="notices">${out.map((n) => `<div class="notice"><div class="wrap">${n}</div></div>`).join('')}</div>`;
 }
 
+// ---------- drawings ----------
+function plantSVG(stage) {
+  const code = stage.code;
+  const repro = code.startsWith('R');
+  const vt = code === 'VT' || repro;
+  const dry = code === 'R5' || code === 'R6';
+  const leaves = repro || vt ? 13 : Math.max(0, Math.min(13, stage.leaves || (code === 'VE' ? 1 : 0)));
+  const grow = repro || vt ? 1 : Math.min(1, 0.18 + 0.82 * (stage.pct / 0.48));
+  const ground = 160, top = ground - 26 - 116 * grow;
+  const leafFill = dry ? 'var(--husk)' : 'var(--leaf-lite)';
+  let leafSvg = '';
+  for (let i = 0; i < leaves; i++) {
+    const t = (i + 1) / (leaves + 1.5);
+    const y = ground - 6 - (ground - 6 - top) * t;
+    const dir = i % 2 ? 1 : -1;
+    const len = 26 + 18 * Math.sin(Math.PI * Math.min(1, t * 1.1)) * Math.min(1, grow + 0.2);
+    leafSvg += `<path d="M56 ${y.toFixed(1)} q ${dir * len * 0.5} ${-len * 0.42} ${dir * len} ${len * 0.05} q ${-dir * len * 0.5} ${-len * 0.12} ${-dir * len} ${len * 0.22}z" style="fill:${leafFill}"/>`;
+  }
+  const tassel = vt ? `<g style="stroke:var(--kernel)" stroke-width="2" stroke-linecap="round" fill="none"><path d="M56 ${top} v-18"/><path d="M56 ${top - 6} l-9 -9M56 ${top - 6} l9 -9M56 ${top - 1} l-12 -5M56 ${top - 1} l12 -5"/></g>` : '';
+  const cobY = ground - (ground - top) * 0.5;
+  const cob = repro ? `<g><ellipse cx="65" cy="${cobY}" rx="7" ry="17" transform="rotate(14 65 ${cobY})" style="fill:${code === 'R1' || code === 'R2' ? 'var(--leaf-lite)' : 'var(--kernel)'};stroke:var(--leaf)" stroke-width="1.5"/>${code === 'R1' || code === 'R2' ? `<path d="M69 ${cobY - 16} q 6 -6 4 -12 M70 ${cobY - 15} q 9 -3 9 -9" style="stroke:var(--kernel)" stroke-width="1.6" fill="none"/>` : ''}</g>` : '';
+  return `<svg class="plant" viewBox="0 0 112 168" role="img" aria-label="Drawing of a maize plant at stage ${esc(code)}">
+    <g class="grow"><path d="M56 ${ground} V ${top}" style="stroke:${dry ? 'var(--husk)' : 'var(--leaf-lite)'}" stroke-width="4" stroke-linecap="round"/>${leafSvg}${cob}${tassel}</g>
+    <path d="M6 ${ground + 1} H106" style="stroke:var(--on-soil-2)" stroke-width="1.5"/>
+    <path d="M14 ${ground + 6} h10 M40 ${ground + 6} h14 M70 ${ground + 6} h8 M88 ${ground + 6} h10" style="stroke:var(--soil-2)" stroke-width="2"/>
+  </svg>`;
+}
+
+function ruler(est, harvest) {
+  const W = 360, x0 = 2, x1 = W - 2;
+  const end = Math.max(E.diffDays(harvest.end, est.sowing), est.todayIdx) + 3;
+  const x = (d) => x0 + ((x1 - x0) * Math.max(0, Math.min(end, d))) / end;
+  const sd = (iso) => E.diffDays(iso, est.sowing);
+  const t = est.todayIdx;
+  const yB = 30, hB = 14;
+  const seg = (a, b, style, extra = '') => `<rect x="${x(a).toFixed(1)}" y="${yB}" width="${Math.max(2, x(b) - x(a)).toFixed(1)}" height="${hB}" style="${style}" ${extra}/>`;
+  let ticks = '';
+  for (let d = 7; d < end; d += 7) ticks += `<path d="M${x(d).toFixed(1)} ${yB + hB} v4" style="stroke:var(--ink-2)" stroke-width="1"/>`;
+  const m0 = new Date(est.sowing + 'T00:00:00Z');
+  for (let m = 1; m < 14; m++) {
+    const iso = new Date(Date.UTC(m0.getUTCFullYear(), m0.getUTCMonth() + m, 1)).toISOString().slice(0, 10);
+    const d = sd(iso);
+    if (d <= 0 || d >= end) continue;
+    ticks += `<path d="M${x(d).toFixed(1)} ${yB - 4} v${hB + 14}" style="stroke:var(--ink)" stroke-width="1.5"/><text x="${(x(d) + 3).toFixed(1)}" y="${yB + hB + 15}">${fmt(iso, { month: 'short' }).toUpperCase()}</text>`;
+  }
+  const near = (d) => t >= 0 && Math.abs(x(d) - x(t)) < 46;
+  const lab = (d, txt) => (near(d) ? '' : `<text class="t-strong" x="${Math.min(x1 - 30, Math.max(x0 + 30, x(d))).toFixed(1)}" y="${yB - 8}" text-anchor="middle">${txt}</text>`);
+  const p10 = x(est.mat.p10), p90 = x(est.mat.p90);
+  return `<svg class="ruler" viewBox="0 0 ${W} 100" role="img" aria-label="Season from sowing to harvest. Today is day ${Math.max(0, t)}.">
+    <defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" style="fill:var(--sheet)"/><path d="M0 0v5" style="stroke:var(--husk)" stroke-width="2.4"/></pattern></defs>
+    <rect x="${x0}" y="${yB}" width="${x1 - x0}" height="${hB}" style="fill:var(--paper)"/>
+    ${seg(0, est.silk.p10, 'fill:var(--leaf)')}
+    ${seg(est.silk.p10, est.silk.p90, 'fill:var(--kernel)')}
+    ${seg(est.silk.p90, est.mat.p50, 'fill:var(--husk)')}
+    ${seg(est.mat.p50, sd(harvest.end), 'fill:url(#hatch)')}
+    ${ticks}
+    ${lab(est.silk.p50, 'FLOWERING')}
+    ${lab(sd(harvest.start) + 6, 'HARVEST')}
+    ${t >= 0 ? `<path d="M${x(t).toFixed(1)} ${yB - 12} V ${yB + hB + 4}" style="stroke:var(--heat)" stroke-width="2.5"/><circle cx="${x(t).toFixed(1)}" cy="${yB - 13}" r="3.5" style="fill:var(--heat)"/><text x="${Math.min(x1 - 26, Math.max(x0 + 22, x(t))).toFixed(1)}" y="${yB - 20}" text-anchor="middle" style="fill:var(--heat)" class="t-strong">TODAY</text>` : ''}
+    <path d="M${p10.toFixed(1)} 78 v8 M${p10.toFixed(1)} 82 H${p90.toFixed(1)} M${p90.toFixed(1)} 78 v8" style="stroke:var(--ink)" stroke-width="2" fill="none"/>
+    <circle cx="${x(est.mat.p50).toFixed(1)}" cy="82" r="4" style="fill:var(--kernel);stroke:var(--ink)" stroke-width="1.5"/>
+    <text x="${Math.min(x1, Math.max(x0 + 70, (p10 + p90) / 2)).toFixed(1)}" y="98" text-anchor="middle" class="t-strong">MATURE · 8 IN 10 OUTCOMES</text>
+  </svg>
+  <div class="ruler-key"><span><i style="background:var(--leaf)"></i>Growing</span><span><i style="background:var(--kernel)"></i>Flowering</span><span><i style="background:var(--husk)"></i>Filling grain</span><span><i style="background:repeating-linear-gradient(45deg,var(--husk) 0 2px,transparent 2px 5px)"></i>Drying in field</span></div>`;
+}
+
+function rainChart(h) {
+  if (!h.days.length) return '';
+  const W = 360, n = h.days.length, bw = W / n, base = 64, top = 14;
+  const bestSet = h.best ? [h.best.from, E.addDays(h.best.from, 1), h.best.to] : [];
+  const bars = h.days.map((d, i) => {
+    const hh = Math.max(2, d.pRain * (base - top));
+    const best = bestSet.includes(d.date);
+    return `<rect x="${(i * bw + 0.6).toFixed(1)}" y="${(base - hh).toFixed(1)}" width="${Math.max(1, bw - 1.2).toFixed(1)}" height="${hh.toFixed(1)}" style="fill:${best ? 'var(--kernel)' : 'var(--rain)'}"><title>${fmt(d.date)}: ${pct(d.pRain)} chance of rain</title></rect>`;
+  }).join('');
+  let labels = '';
+  for (let i = 0; i < n; i += 7) labels += `<text x="${(i * bw).toFixed(1)}" y="${base + 14}">${fmt(h.days[i].date).toUpperCase()}</text>`;
+  const bi = h.best ? h.days.findIndex((d) => d.date === h.best.from) : -1;
+  const bracket = bi >= 0 ? `<path d="M${(bi * bw).toFixed(1)} 8 v-4 H${((bi + 3) * bw).toFixed(1)} v4" style="stroke:var(--ink)" stroke-width="1.5" fill="none"/>` : '';
+  return `<svg class="rainchart" viewBox="0 0 ${W} ${base + 18}" role="img" aria-label="Chance of rain on each day of the harvest window">
+    <path d="M0 ${base} H${W}" style="stroke:var(--ink)" stroke-width="1.5"/>
+    <path d="M0 ${top + (base - top) / 2} H${W}" style="stroke:var(--hair)" stroke-dasharray="2 3"/>
+    ${bars}${labels}
+  </svg>
+  <div class="ruler-key"><span><i style="background:var(--rain)"></i>Chance of rain (taller = wetter)</span><span><i style="background:var(--kernel)"></i>Driest 3 days</span></div>`;
+}
+
+function forecastTemps(est, risk) {
+  const days = est.scenarios[0].days;
+  const out = [];
+  for (let i = Math.max(0, est.todayIdx + 1); i <= est.lastKnown && out.length < 14; i++) {
+    const d = days[i]; if (!d || d.src !== 'fcst') continue;
+    const iso = E.addDays(est.sowing, i);
+    const fl = iso >= risk.window.start && iso <= risk.window.end;
+    out.push(`<div class="${d.tmax >= E.HEAT_T ? 'hot' : ''} ${fl ? 'fl' : ''}"><small>${fmt(iso, { day: 'numeric' })}</small>${Math.round(d.tmax)}°</div>`);
+  }
+  return out.length ? `<div class="temps" aria-label="Forecast highest temperature for each day">${out.join('')}</div>` : '';
+}
+
+// ---------- Home ----------
 function viewHome(f) {
-  if (ctx.loading && !ctx.est) return `${banners()}<div class="skeleton"></div><div class="skeleton"></div><p class="muted small">Getting weather for your field…</p>`;
-  if (ctx.error && !ctx.est) return `${banners()}<div class="card"><b>Could not make an estimate</b><p class="muted">${esc(ctx.error)}</p><button class="btn" data-act="retry">Try again</button></div>`;
+  if (ctx.loading && !ctx.est) return `<div class="skeleton"></div><div class="skeleton"></div><p class="wrap muted small" style="padding-block:12px">Getting the weather for your field…</p>`;
+  if (ctx.error && !ctx.est) return `<section class="wrap page"><h1 class="page-title">No estimate yet</h1><p>${esc(ctx.error)}</p><button class="btn" data-act="retry">Try again</button></section>`;
   const { est, risk, harvest } = ctx;
   if (!est) return '';
   const planned = est.todayIdx < 0;
   const days = (iso) => E.diffDays(iso, f.sowing);
-  const varietyLine = f.variety ? esc(f.variety) : f.cls in E.CLASSES ? `${E.CLASSES[f.cls].label} variety` : 'Variety unknown';
+  const bars = est.confidence === 'High' ? 5 : est.confidence === 'Medium' ? 3 : 1;
+  const variety = f.variety ? esc(f.variety) : f.cls in E.CLASSES ? `${E.CLASSES[f.cls].label} variety` : 'Variety unknown';
+  const [d, mon] = fmt(est.matDates.p50).split(' ');
   return `
-  ${banners()}
-  <section class="card" aria-labelledby="fh">
-    <div class="field-head">
-      <div><h1 id="fh">${esc(f.name)}</h1>
-      <div class="muted small">${esc(f.place || reverseLabel(f.lat, f.lon))}</div></div>
-      <span class="chip">Maize</span>
+  <section class="hero"><div class="wrap hero-grid">
+    <div>
+      <div class="label">Mature, most likely</div>
+      <div class="big-date">${d} ${mon}</div>
+      <p class="hero-range">Likely <b>${fmtRange(est.matDates.p10, est.matDates.p90)}</b>, ${days(est.matDates.p10)} to ${days(est.matDates.p90)} days after sowing.</p>
+      <div class="hero-meta">
+        <span><span class="meter" aria-hidden="true">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= bars ? 'on' : ''}"></i>`).join('')}</span>${est.confidence} confidence</span>
+        <span>${planned ? `Sowing ${fmt(f.sowing)}` : `Day ${est.todayIdx}`} · ${variety}</span>
+      </div>
     </div>
-    <div class="row small muted">${planned ? 'Planned sowing' : 'Sown'} ${fmt(f.sowing, { day: 'numeric', month: 'short', year: 'numeric' })} · ${varietyLine}${planned ? '' : ` · day ${est.todayIdx}`}</div>
-  </section>
+    ${plantSVG(est.stage)}
+  </div></section>
 
-  <section class="card" aria-labelledby="mh">
-    <div class="eyebrow" id="mh">Ready (physiological maturity)</div>
-    <div class="mat-main"><span class="mat-date">${fmt(est.matDates.p50)}</span><span class="mat-days">most likely · ${days(est.matDates.p50)} days</span></div>
-    <div class="range-line">Likely between <b>${fmtRange(est.matDates.p10, est.matDates.p90)}</b> <span class="muted">(${days(est.matDates.p10)}–${days(est.matDates.p90)} days)</span></div>
-    <div class="conf"><span>Confidence</span><span class="conf-bar ${est.confidence}" role="meter" aria-valuenow="${Math.round(est.confScore * 100)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${Math.round(est.confScore * 100)}%"></i></span><b>${est.confidence}</b></div>
-    <p class="reason">${esc(est.reason)}</p>
-    ${timeline(est, harvest)}
-  </section>
+  <section class="sheet-rows"><div class="wrap">
+    <div class="row-item">
+      <div class="row-head"><span class="label">Season</span><span class="src-tag">${esc(f.place || reverseLabel(f.lat, f.lon))}</span></div>
+      ${ruler(est, harvest)}
+      <p class="why">${esc(est.reason)}</p>
+    </div>
+    <div class="row-item">
+      <span class="label">Growth stage now</span>
+      <div class="stage-line"><div class="stage-code">${esc(est.stage.code)}</div>
+      <div><div class="row-title">${esc(est.stage.name)}</div>
+      <div class="muted small">${planned ? `Flowering expected around ${fmt(est.silkDates.p50)}` : est.stage.code.startsWith('R') ? 'Flowering has started or passed' : `Flowering expected ${fmtRange(est.silkDates.p10, est.silkDates.p90)}`}</div></div></div>
+    </div>
+  </div></section>
 
-  <section class="card stage" aria-label="Growth stage">
-    <div class="stage-code">${esc(est.stage.code)}</div>
-    <div><div class="eyebrow">Growth stage now</div><b>${esc(est.stage.name)}</b>
-    <div class="small muted">${planned ? `Flowering expected around ${fmt(est.silkDates.p50)}` : est.stage.code.startsWith('R') ? 'Flowering has started or passed' : `Flowering expected ${fmtRange(est.silkDates.p10, est.silkDates.p90)}`}</div></div>
-  </section>
+  ${alertBand(risk, est)}
 
-  ${alertCard(risk, est)}
+  <section class="sheet-rows"><div class="wrap">
+    <div class="row-item">
+      <div class="row-head"><span class="label">Harvest window</span><span class="src-tag">${harvest.best?.fcst ? 'From forecast' : 'From past years'}</span></div>
+      <div class="row-title">${fmtRange(harvest.start, harvest.end)}</div>
+      ${harvest.best ? `<p>Driest stretch ${harvest.best.fcst ? 'in the forecast' : 'in past years'}: <b>${fmtRange(harvest.best.from, harvest.best.to)}</b>.</p>` : ''}
+      ${rainChart(harvest)}
+      <p class="why">This allows about ${harvest.dryDownDays} days for the grain to dry in the field after it matures. The forecast covers 16 days, so the window firms up as harvest gets closer.</p>
+      <button class="textbtn" data-act="sms">Copy as SMS reminder</button>
+    </div>
+  </div></section>
 
-  <section class="card" aria-labelledby="hh">
-    <div class="row between"><div class="eyebrow" id="hh">Harvest window</div>${harvest.best?.fcst ? '<span class="chip">From forecast</span>' : '<span class="chip husk">From past years</span>'}</div>
-    <b style="font-size:20px">${fmtRange(harvest.start, harvest.end)}</b>
-    ${harvest.best ? `<div>Driest days ${harvest.best.fcst ? 'forecast' : 'in past years'}: <b>${fmtRange(harvest.best.from, harvest.best.to)}</b></div>` : ''}
-    ${rainStrip(harvest)}
-    <div class="small muted">Allows about ${harvest.dryDownDays} days for grain to dry in the field after maturity. The rain forecast covers 16 days, so this firms up as harvest gets closer.</div>
-    <button class="btn ghost small" data-act="sms" style="justify-self:start">Copy as SMS reminder</button>
-  </section>
-
-  <section class="actions" aria-label="Actions">
-    <button class="btn act" data-act="photo"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Photo</button>
-    <a class="btn act" href="#log"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Log</a>
-    <a class="btn act" href="#ask"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>Ask</a>
-  </section>
-  <input type="file" accept="image/*" capture="environment" id="photo-input" hidden>
-
-  <footer class="src">Weather: ${esc((ctx.wx.sources || []).join(', '))}. Soil: ${esc(ctx.wx.soil?.src || '')}${ctx.wx.soil?.awc ? ` (holds about ${ctx.wx.soil.awc} mm of water per metre)` : ''}. Future weather beyond the forecast uses each of the last ${est.nYears} years. <a href="#" data-act="about">How this works</a></footer>
-  `;
+  <div class="wrap" style="padding-top:18px">
+    <div class="quick">
+      <button data-act="photo"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Photo</button>
+      <a href="#log"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Log</a>
+      <a href="#ask"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H10l-6 4z"/></svg>Ask</a>
+    </div>
+    <input type="file" accept="image/*" capture="environment" id="photo-input" hidden>
+    <footer class="src">Weather: ${esc((ctx.wx.sources || []).join(', '))}. Soil: ${esc(ctx.wx.soil?.src || '')}${ctx.wx.soil?.awc ? `, holds about ${ctx.wx.soil.awc} mm of water per metre` : ''}. After the forecast, the rest of the season is run once with each of the last ${est.nYears} years. <a href="#" data-act="about">How this works</a></footer>
+  </div>`;
 }
 
-function alertCard(risk, est) {
-  const icon = {
-    heat: '<svg viewBox="0 0 24 24"><path d="M12 3v11"/><circle cx="12" cy="17" r="3.5"/><path d="M15 6h3M15 9h3M15 12h2"/></svg>',
-    dry: '<svg viewBox="0 0 24 24"><path d="M12 3c3 5 6 8 6 11a6 6 0 01-12 0c0-3 3-6 6-11z"/><path d="M4 20L20 4"/></svg>',
-    ok: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></svg>',
-  };
-  if (risk.past) return `<section class="alert calm">${icon.ok}<div><b>Flowering is over</b><p>Heat and drought at flowering are no longer a risk this season.</p></div></section>`;
-  const parts = [];
+function alertBand(risk, est) {
+  if (risk.past) return `<section class="alert-band calm"><div class="wrap"><span class="label">Flowering</span><div class="alert-title">Flowering is over</div><p>Heat and drought at flowering are no longer a risk this season.</p></div></section>`;
+  const temps = risk.inForecast ? forecastTemps(est, risk) : '';
   if (risk.heatDays.length) {
     const hottest = risk.heatDays.reduce((a, d) => (d.tmax > a.tmax ? d : a));
-    parts.push(`<section class="alert heat" role="alert">${icon.heat}<div><b>Heat alert during flowering</b><p>${risk.heatDays.length} day${risk.heatDays.length > 1 ? 's' : ''} at ${E.HEAT_T}°C or hotter forecast from ${fmt(risk.heatDays[0].date)} (up to ${Math.round(hottest.tmax)}°C on ${fmt(hottest.date)}). Heat at flowering can stop kernels from forming. If you can irrigate, water in the early morning these days.</p></div></section>`);
+    const n = risk.heatDays.length;
+    return `<section class="alert-band heat" role="alert"><div class="wrap" style="display:grid;gap:10px">
+      <span class="label">Heat alert · flowering</span>
+      <div class="alert-title">${n} day${n > 1 ? 's' : ''} at ${E.HEAT_T}°C or hotter from ${fmt(risk.heatDays[0].date)}</div>
+      <p>Up to ${Math.round(hottest.tmax)}°C on ${fmt(hottest.date)}, while your maize is flowering. Heat now can stop kernels from forming. If you can irrigate, water early in the morning on these days.</p>
+      ${temps}<p class="small" style="opacity:.85">Forecast highest temperature by date. Underlined days fall in the flowering window.</p>
+    </div></section>`;
   }
   if (risk.droughtDays.length) {
-    parts.push(`<section class="alert dry" role="alert">${icon.dry}<div><b>Soil is drying out during flowering</b><p>The water balance for your soil shows the crop running short of water from ${fmt(risk.droughtDays[0].date)}. Mulch or irrigate if you can.</p></div></section>`);
+    return `<section class="alert-band dry" role="alert"><div class="wrap" style="display:grid;gap:10px">
+      <span class="label">Drought alert · flowering</span>
+      <div class="alert-title">Soil runs short of water from ${fmt(risk.droughtDays[0].date)}</div>
+      <p>The water balance for your soil shows the crop short of water while it flowers. Mulch, or irrigate if you can.</p>${temps}
+    </div></section>`;
   }
-  if (!parts.length) {
-    const hc = Math.round(risk.heatChance * 100), dc = Math.round(risk.droughtChance * 100);
-    const worry = hc >= 30 || dc >= 30;
-    parts.push(`<section class="alert ${worry ? 'dry' : 'calm'}">${worry ? icon.dry : icon.ok}<div><b>${risk.inForecast ? 'No heat or drought forecast at flowering' : `Flowering ${fmtRange(risk.window.start, risk.window.end)}`}</b><p>${risk.inForecast ? '' : 'Too far ahead for the forecast. '}In the last ${risk.nYears} years, ${hc}% had 2+ days at ${E.HEAT_T}°C in this window and ${dc}% ran short of water. You will get an alert when the forecast reaches flowering.</p></div></section>`);
-  }
-  return parts.join('');
+  const hc = Math.round(risk.heatChance * 100), dc = Math.round(risk.droughtChance * 100);
+  return `<section class="alert-band calm"><div class="wrap" style="display:grid;gap:10px">
+    <span class="label">Heat and drought at flowering</span>
+    <div class="alert-title">${risk.inForecast ? 'Nothing forecast' : `Flowering ${fmtRange(risk.window.start, risk.window.end)}`}</div>
+    <p>${risk.inForecast ? '' : 'Too far ahead for the forecast. '}In the last ${risk.nYears} years, ${hc}% had 2 or more days at ${E.HEAT_T}°C in this window and ${dc}% ran short of water. You will get an alert when the forecast reaches flowering.</p>
+    ${temps}
+  </div></section>`;
 }
 
-function timeline(est, harvest) {
-  const W = 340, H = 64, x0 = 8, x1 = W - 8;
-  const end = Math.max(E.diffDays(harvest.end, est.sowing), est.todayIdx) + 4;
-  const x = (d) => x0 + ((x1 - x0) * Math.max(0, Math.min(end, d))) / end;
-  const sd = (iso) => E.diffDays(iso, est.sowing);
-  const t = Math.max(0, est.todayIdx);
-  const ticks = [];
-  for (let m = 0; m < 12; m++) {
-    const iso = E.addDays(est.sowing, 0).slice(0, 8) + '01';
-    const mIso = new Date(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1 + m + 1, 1)).toISOString().slice(0, 10);
-    const d = sd(mIso);
-    if (d > 0 && d < end && (est.todayIdx < 0 || Math.abs(x(d) - x(t)) > 22)) ticks.push(`<line x1="${x(d)}" x2="${x(d)}" y1="26" y2="40" stroke="var(--surface)" stroke-width="1.5"/><text x="${x(d) + 2}" y="54">${fmt(mIso, { month: 'short' })}</text>`);
-  }
-  return `<svg class="timeline" viewBox="0 0 ${W} ${H}" role="img" aria-label="Season timeline from sowing to harvest">
-    <rect class="tl-track" x="${x0}" y="26" width="${x1 - x0}" height="14" rx="7"/>
-    ${est.todayIdx > 0 ? `<rect class="tl-done" x="${x0}" y="26" width="${x(t) - x0}" height="14" rx="7"/>` : ''}
-    <rect class="tl-silk" x="${x(est.silk.p10)}" y="26" width="${Math.max(3, x(est.silk.p90) - x(est.silk.p10))}" height="14"/>
-    <rect class="tl-mat" x="${x(est.mat.p10)}" y="26" width="${Math.max(3, x(est.mat.p90) - x(est.mat.p10))}" height="14"/>
-    <rect class="tl-harv" x="${x(sd(harvest.start))}" y="23" width="${Math.max(3, x(sd(harvest.end)) - x(sd(harvest.start)))}" height="20" rx="4"/>
-    ${ticks.join('')}
-    <text x="${x(est.silk.p50)}" y="18" text-anchor="middle">Flowering</text>
-    <text x="${Math.min(x(est.mat.p50), x1 - 30)}" y="18" text-anchor="middle">Mature</text>
-    <text x="${x1}" y="18" text-anchor="end" fill="var(--rain)" style="fill:var(--rain)">Harvest</text>
-    ${est.todayIdx >= 0 ? `<line class="tl-today" x1="${x(t)}" x2="${x(t)}" y1="22" y2="44"/><text class="tl-today-t" x="${Math.max(x0 + 12, x(t))}" y="${H - 1}" text-anchor="middle">Today</text>` : ''}
-  </svg>`;
-}
-
-function rainStrip(h) {
-  if (!h.days.length) return '';
-  const best = h.best ? [h.best.from, E.addDays(h.best.from, 1), h.best.to] : [];
-  return `<div class="strip" role="img" aria-label="Daily chance of rain across the harvest window">${h.days.map((d) =>
-    `<i class="${best.includes(d.date) ? 'best' : ''}" style="opacity:${(0.12 + 0.88 * d.pRain).toFixed(2)}" title="${fmt(d.date)}: ${pct(d.pRain)} chance of rain"></i>`).join('')}</div>
-    <div class="strip-legend"><span>${fmt(h.days[0].date)}</span><span>${fmt(h.days[h.days.length - 1].date)}</span></div>
-    <div class="small muted">Darker bars mean more chance of rain. Outlined bars are the best days.</div>`;
-}
-
-// ---------- Log view ----------
+// ---------- Log ----------
+const HELP = {
+  emergence: 'The day most seedlings broke through the soil.',
+  leaves: 'Count the leaves with a visible collar, where the leaf meets the stem, on 5 plants. Enter the average.',
+  tassel: 'The day you first see tassels on most plants.',
+  silk: 'The day silks show on about half the plants. This record narrows the range the most.',
+  maturity: 'Break a cob. Kernels at the base show a dark line (the black layer) when the grain is fully formed.',
+  harvest: 'The day you harvested. It improves forecasts for other farmers nearby.',
+  note: '',
+};
 function viewLog(f) {
   const today = localToday();
   const logs = [...f.logs].sort((a, b) => b.date.localeCompare(a.date));
   const next = !f.logs.some((l) => l.type === 'emergence') ? 'emergence' : !f.logs.some((l) => l.type === 'silk' || l.type === 'tassel') ? 'leaves' : 'maturity';
-  return `${banners()}
-  <section class="card">
-    <h2>Log what you see</h2>
-    <p class="muted small" style="margin:0">Each record narrows the maturity range. The most useful next one is <b>${LOG_TYPES[next].toLowerCase()}</b>.</p>
+  return `<section class="wrap page">
+    <div style="display:grid;gap:6px"><span class="label">${esc(f.name)}</span><h1 class="page-title">Log what you see</h1>
+    <p class="muted">Each record narrows the maturity range. Most useful next: <b style="color:var(--ink)">${LOG_TYPES[next][0].toLowerCase()}</b>.</p></div>
     <form id="log-form">
-      <label for="log-type">What did you see?
-        <select id="log-type" name="type">
-          ${['emergence', 'leaves', 'tassel', 'silk', 'maturity', 'harvest', 'note'].map((t) => `<option value="${t}" ${t === next ? 'selected' : ''}>${LOG_TYPES[t]}</option>`).join('')}
-        </select></label>
+      <fieldset><legend>What did you see?</legend>
+        <div class="tiles">${['emergence', 'leaves', 'tassel', 'silk', 'maturity', 'harvest'].map((t) => `<label><input type="radio" name="type" value="${t}" ${t === next ? 'checked' : ''}><b>${LOG_TYPES[t][0]}</b><small>${LOG_TYPES[t][1]}</small></label>`).join('')}</div>
+      </fieldset>
+      <p class="muted small" id="log-help"></p>
       <div class="two">
-        <label for="log-date">Date<input type="date" id="log-date" name="date" value="${today}" max="${today}" min="${f.sowing}" required></label>
-        <label for="log-value" id="log-value-wrap">Leaves<input type="number" id="log-value" name="value" min="1" max="25" step="1" inputmode="numeric" placeholder="e.g. 8"></label>
+        <label class="field" for="log-date"><span>Date</span><input type="date" id="log-date" name="date" value="${today}" max="${today}" min="${f.sowing}" required></label>
+        <label class="field" for="log-value" id="log-value-wrap"><span>Leaves</span><input type="number" id="log-value" name="value" min="1" max="25" step="1" inputmode="numeric" placeholder="8"></label>
       </div>
-      <p class="muted small" id="log-help" style="margin:0"></p>
-      <label for="log-note">Note <span class="hint">optional</span><input id="log-note" name="note" maxlength="140"></label>
-      <button class="btn" type="submit">Save record</button>
+      <label class="field" for="log-note"><span>Note <span class="hint" style="text-transform:none;letter-spacing:0">optional</span></span><input id="log-note" name="note" maxlength="140"></label>
+      <button class="btn kernel" type="submit">Save record</button>
     </form>
-  </section>
-  <section class="card">
-    <div class="row between"><h2>Records</h2><button class="btn secondary small" data-act="photo" style="min-height:40px">Add photo</button></div>
-    <input type="file" accept="image/*" capture="environment" id="photo-input" hidden>
-    ${logs.length ? `<ul class="loglist">${logs.map((l) => `<li><div class="row">${l.photo ? `<img src="${l.photo}" alt="Field photo">` : ''}<div><b>${LOG_TYPES[l.type] || esc(l.type)}${l.type === 'leaves' ? `: ${esc(l.value)}` : ''}</b><div class="small muted">${fmt(l.date, { day: 'numeric', month: 'short', year: 'numeric' })}${l.note ? ` · ${esc(l.note)}` : ''}</div></div></div><button class="x" data-del="${l.id}" aria-label="Delete record">✕</button></li>`).join('')}</ul>` : '<p class="muted">No records yet.</p>'}
-    <p class="small muted" style="margin:0">Photos are stored on this phone with your records. Reading the growth stage from a photo comes in a later version; your photos will help train it.</p>
+    <div style="display:grid;gap:10px">
+      <div class="row-head"><h2 style="font-size:26px">Records</h2><button class="btn line" data-act="photo" style="min-height:40px;font-size:15px;padding:6px 12px">Add photo</button></div>
+      <input type="file" accept="image/*" capture="environment" id="photo-input" hidden>
+      ${logs.length ? `<ul class="records">${logs.map((l) => `<li><div class="d">${fmt(l.date, { day: 'numeric' })} ${fmt(l.date, { month: 'short' })}<small>${fmt(l.date, { year: 'numeric' })}</small></div><div><b>${esc(LOG_TYPES[l.type]?.[0] || l.type)}${l.type === 'leaves' ? `: ${esc(l.value)} leaves` : ''}</b>${l.note ? `<div class="small muted">${esc(l.note)}</div>` : ''}${l.photo ? `<img src="${l.photo}" alt="Field photo">` : ''}</div><button class="x" data-del="${l.id}" aria-label="Delete record">✕</button></li>`).join('')}</ul>` : '<p class="muted">No records yet.</p>'}
+      <p class="small muted">Photos stay on this phone with your records. Reading the growth stage from a photo comes in a later version, and your photos will help train it.</p>
+    </div>
   </section>`;
 }
 
-const HELP = {
-  emergence: 'The day most seedlings broke through the soil.',
-  leaves: 'Count leaves with a visible collar (where the leaf meets the stem) on 5 plants. Enter the average.',
-  tassel: 'The day you first see tassels on most plants.',
-  silk: 'The day silks show on about half the plants. This is the single most useful record.',
-  maturity: 'Break a cob: kernels at the base have a dark line (black layer). Grain is fully formed.',
-  harvest: 'The day you harvested. This improves forecasts for other farmers nearby.',
-  note: '',
-};
-
-// ---------- Plan view ----------
+// ---------- Plan ----------
 function viewPlan(f) {
-  if (!ctx.wx) return `${banners()}<div class="skeleton"></div>`;
-  if (!ctx.advice) {
-    const from = ctx.wx.today || localToday();
-    try { ctx.advice = E.plantingAdvice({ daily: ctx.wx.daily, fromIso: from, awc: ctx.wx.soil?.awc }); }
-    catch (e) { return `<div class="card">Could not compute planting advice: ${esc(e.message)}</div>`; }
-  }
-  const a = ctx.advice;
-  if (!a.best) return `${banners()}<div class="card">Not enough weather history at this location for planting advice.</div>`;
-  const color = (s) => `background: color-mix(in srgb, var(--ok) ${Math.round(15 + 70 * s)}%, var(--surface)); color: ${s > 0.6 ? 'var(--leaf-ink)' : 'var(--ink)'}`;
+  if (!ctx.wx) return `<div class="skeleton"></div>`;
+  let a;
+  try { a = advice(); } catch (e) { return `<section class="wrap page"><p>Could not work out planting advice: ${esc(e.message)}</p></section>`; }
+  if (!a?.best) return `<section class="wrap page"><p>Not enough weather history at this location for planting advice.</p></section>`;
   const b = a.best;
+  const shade = (s) => `background: color-mix(in srgb, var(--leaf) ${Math.round(6 + 84 * s)}%, var(--sheet)); color: ${s > 0.5 ? 'var(--sheet)' : s === 0 ? 'var(--ink-2); font-weight:500' : 'var(--ink)'}`;
   const issues = [];
-  if (b.establish < 0.9) issues.push(`rains too weak to establish the crop in ${pct(1 - b.establish)} of years`);
+  if (b.establish < 0.9) issues.push(`rain too weak to establish the crop in ${pct(1 - b.establish)} of years`);
   if (b.heat > 0) issues.push(`heat at flowering in ${pct(b.heat)}`);
   if (b.dryFlower > 0) issues.push(`dry soil at flowering in ${pct(b.dryFlower)}`);
-  if (b.dryFill > 0) issues.push(`rains ending before grain fill in ${pct(b.dryFill)}`);
-  return `${banners()}
-  <section class="card">
-    <div class="eyebrow">Planting advice for ${esc(f.place || 'this location')}</div>
-    <h2>Sow ${/^[aeiou]/i.test(E.CLASSES[b.cls].label) ? 'an' : 'a'} ${E.CLASSES[b.cls].label.toLowerCase()} variety around ${fmt(b.sow)}</h2>
-    <p style="margin:0">${b.success < 0.3 ? 'No sowing date in the next 12 months worked well in most past seasons here. This was the best option: it' : 'That'} worked in <b>${pct(b.success)}</b> of the last ${b.n} seasons at this spot, and takes about ${b.days} days to mature.${issues.length ? ` Watch for ${issues.join(', ')}.` : ''}</p>
-  </section>
-  <section class="card">
-    <h3>Share of past seasons without a major setback</h3>
+  if (b.dryFill > 0) issues.push(`rain ending before the grain filled in ${pct(b.dryFill)}`);
+  let lastMonth = '';
+  return `<section class="verdict"><div class="wrap" style="display:grid;gap:8px">
+    <span class="label">Planting advice · ${esc(f.place || reverseLabel(f.lat, f.lon))}</span>
+    <h2>Sow ${an(E.CLASSES[b.cls].label.toLowerCase())} variety around ${fmt(b.sow)}</h2>
+    <p>${b.success < 0.3 ? 'No date in the next 12 months worked well in most past seasons here. This was the best: it' : 'It'} worked in <b>${pct(b.success)}</b> of the last ${b.n} seasons and matures in about ${b.days} days.${issues.length ? ` Watch for ${issues.join(', ')}.` : ''}</p>
+  </div></section>
+  <section class="wrap page">
+    <div style="display:grid;gap:4px"><h2 style="font-size:26px">Good seasons by sowing date</h2><p class="muted small">Share of past seasons with no major setback, for each maturity class.</p></div>
     <div class="grid-wrap"><table class="plan">
       <thead><tr><th>Sow on</th>${a.classes.map((c) => `<th>${E.CLASSES[c].label}</th>`).join('')}</tr></thead>
-      <tbody>${a.rows.map((r) => `<tr><th>${fmt(r.sow)}</th>${a.classes.map((c) => { const cell = r.cells[c]; if (!cell) return '<td>–</td>'; const isBest = r.sow === b.sow && c === b.cls; return `<td class="${isBest ? 'best' : ''}" style="${color(cell.success)}" title="Establishment ${pct(cell.establish)}, heat at flowering ${pct(cell.heat)}, dry flowering ${pct(cell.dryFlower)}, dry grain fill ${pct(cell.dryFill)}; about ${cell.days} days">${pct(cell.success)}</td>`; }).join('')}</tr>`).join('')}</tbody>
+      <tbody>${a.rows.map((r) => {
+        const m = r.sow.slice(0, 7); const newMonth = m !== lastMonth; lastMonth = m;
+        return `<tr class="${newMonth ? 'month' : ''}"><th>${fmt(r.sow)}</th>${a.classes.map((c) => { const cell = r.cells[c]; if (!cell) return '<td>–</td>'; const isBest = r.sow === b.sow && c === b.cls; return `<td class="${isBest ? 'best' : ''}" style="${shade(cell.success)}" title="Establishment ${pct(cell.establish)}, heat at flowering ${pct(cell.heat)}, dry flowering ${pct(cell.dryFlower)}, dry grain fill ${pct(cell.dryFill)}; about ${cell.days} days">${Math.round(cell.success * 100)}</td>`; }).join('')}</tr>`;
+      }).join('')}</tbody>
     </table></div>
-    <div class="legend"><span><i style="${color(0.1)}"></i>Few good seasons</span><span><i style="${color(0.9)}"></i>Most seasons good</span><span>Outlined: best</span></div>
-    <p class="small muted" style="margin:0">A setback is any of: less than 25 mm of rain in the 2 weeks after sowing or a dry spell over 10 days in the first month; 2 or more days at ${E.HEAT_T}°C around flowering; dry soil at flowering; or rains ending during grain fill. Sowing dates are every 2 weeks for the next 12 months. Uses the 16-day forecast where it reaches, then ${b.n} past years of weather and your soil's water holding.</p>
+    <div class="legend"><span><i style="${shade(0.05)}"></i>Few good seasons</span><span><i style="${shade(0.95)}"></i>Most seasons good</span><span><i style="box-shadow:inset 0 0 0 3px var(--ink)"></i>Best</span></div>
+    <p class="small muted">Numbers are percentages. A setback is any of: less than 25 mm of rain in the 2 weeks after sowing, or a dry spell over 10 days in the first month; 2 or more days at ${E.HEAT_T}°C around flowering; dry soil at flowering; or rain ending while the grain fills. Uses the forecast where it reaches, then ${b.n} past years of weather and your soil's water holding.</p>
   </section>`;
 }
 
-// ---------- Ask view ----------
-function viewAsk() {
-  const intro = ctx.chat.length ? '' : `<div class="msg bot">Ask me about your field. I explain the forecast in plain words; the dates come from the estimate on the Home tab.</div>`;
-  return `
-  <section class="chat" id="chat">${intro}${ctx.chat.map((m) => `<div class="msg ${m.who}">${esc(m.text)}</div>`).join('')}</section>
-  <div class="suggest">${['When will my maize be ready?', 'When should I harvest?', 'Is there a heat risk?', 'Why is the range so wide?', 'What should I log next?', 'When should I plant next season?'].map((q) => `<button data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
-  <form class="ask-form" id="ask-form"><input id="ask-input" name="q" placeholder="Type a question" autocomplete="off" aria-label="Your question"><button class="btn" type="submit">Ask</button></form>
-  <p class="small muted">Local languages and voice come in a later version.</p>`;
+// ---------- Ask ----------
+function viewAsk(f) {
+  const prompts = ['When will my maize be ready?', 'When should I harvest?', 'Is there a heat risk?', 'Why is the range so wide?', 'What should I log next?', 'When should I plant next season?'];
+  return `<section class="wrap page">
+    <div style="display:grid;gap:6px"><span class="label">${esc(f.name)}</span><h1 class="page-title">Ask about your field</h1></div>
+    <div class="qa" id="chat">
+      ${ctx.chat.length ? '' : `<div class="qa-item intro"><div class="qa-a">I explain the forecast in plain words. The dates come from the estimate on the Field tab.</div></div>`}
+      ${ctx.chat.map((m) => `<div class="qa-item"><div class="qa-q">${esc(m.q)}</div><div class="qa-a">${esc(m.a)}</div></div>`).join('')}
+    </div>
+    <form class="ask-form" id="ask-form"><label class="field" for="ask-input"><span>Your question</span><input id="ask-input" name="q" autocomplete="off" placeholder="When will it be ready?"></label><button class="btn" type="submit">Ask</button></form>
+    <div class="prompts">${prompts.map((q) => `<button data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+    <p class="small muted">Local languages and voice come in a later version.</p>
+  </section>`;
 }
 
-// ---------- Welcome / field form ----------
+// ---------- Welcome / forms ----------
 function viewWelcome() {
-  return `<section class="card"><h1>Know when your maize will be ready</h1>
-  <p>Add a field with its location and sowing date. The app gets the weather and soil for that spot and gives you a maturity range, a harvest window and heat or drought alerts at flowering.</p>
-  <button class="btn" data-act="new-field">Add a field</button>
-  <button class="btn secondary" data-act="demo">See an example field</button></section>`;
+  return `<section class="welcome"><div class="wrap" style="display:grid;gap:16px">
+    <h1>Know when your maize is ready</h1>
+    <p style="color:var(--on-soil-2)">Add a field with its location and sowing date. ${APP_NAME} gets the weather and soil for that spot and gives you a maturity range, a harvest window and heat or drought alerts at flowering.</p>
+    <button class="btn kernel" data-act="new-field">Add a field</button>
+    <button class="btn line" style="color:var(--on-soil);border-color:var(--on-soil-2)" data-act="demo">See an example field</button>
+  </div></section>`;
 }
 function bindWelcome() {
   $('#view').querySelector('[data-act="demo"]').onclick = () => {
@@ -306,28 +389,29 @@ function bindWelcome() {
 
 function openFieldForm(existing) {
   const f = existing || { name: '', lat: '', lon: '', sowing: localToday(), cls: 'unknown', variety: '' };
+  const known = E.VARIETIES.some((v) => v.name === f.variety);
   openSheet(`<h2>${existing ? 'Edit field' : 'Add a field'}</h2>
   <form id="field-form">
-    <label for="ff-name">Field name<input id="ff-name" name="name" value="${esc(f.name)}" required maxlength="40" placeholder="e.g. River plot"></label>
-    <div class="row between"><b class="small">Location</b><button type="button" class="btn secondary small" id="ff-gps" style="min-height:38px">Use my location</button></div>
+    <label class="field" for="ff-name"><span>Field name</span><input id="ff-name" name="name" value="${esc(f.name)}" required maxlength="40" placeholder="River plot"></label>
+    <div class="gps-row"><span class="label">Location</span><button type="button" class="btn line" id="ff-gps" style="min-height:40px;font-size:15px;padding:6px 12px">Use my location</button></div>
     <div class="two">
-      <label for="ff-lat">Latitude<input id="ff-lat" name="lat" value="${esc(f.lat)}" inputmode="decimal" required pattern="-?\\d+(\\.\\d+)?"></label>
-      <label for="ff-lon">Longitude<input id="ff-lon" name="lon" value="${esc(f.lon)}" inputmode="decimal" required pattern="-?\\d+(\\.\\d+)?"></label>
+      <label class="field" for="ff-lat"><span>Latitude</span><input id="ff-lat" name="lat" value="${esc(f.lat)}" inputmode="decimal" required pattern="-?\\d+(\\.\\d+)?"></label>
+      <label class="field" for="ff-lon"><span>Longitude</span><input id="ff-lon" name="lon" value="${esc(f.lon)}" inputmode="decimal" required pattern="-?\\d+(\\.\\d+)?"></label>
     </div>
-    <label for="ff-place">Place name <span class="hint">optional</span><input id="ff-place" name="place" value="${esc(f.place || '')}" maxlength="40"></label>
-    <label for="ff-sow">Sowing date <span class="hint">a future date gives a plan</span><input type="date" id="ff-sow" name="sowing" value="${esc(f.sowing)}" required></label>
-    <label for="ff-var">Variety <span class="hint">pick one, or say you don't know</span>
+    <label class="field" for="ff-place"><span>Place name <span class="hint" style="text-transform:none;letter-spacing:0">optional</span></span><input id="ff-place" name="place" value="${esc(f.place || '')}" maxlength="40"></label>
+    <label class="field" for="ff-sow"><span>Sowing date</span><input type="date" id="ff-sow" name="sowing" value="${esc(f.sowing)}" required><span class="hint">A future date gives you a plan.</span></label>
+    <label class="field" for="ff-var"><span>Variety</span>
       <select id="ff-var" name="variety">
         <option value="">I don't know</option>
         ${E.VARIETIES.map((v) => `<option ${f.variety === v.name ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}
-        <option value="__other" ${f.variety && !E.VARIETIES.some((v) => v.name === f.variety) ? 'selected' : ''}>Other (type below)</option>
+        <option value="__other" ${f.variety && !known ? 'selected' : ''}>Other (type it)</option>
       </select></label>
-    <input id="ff-var-other" name="varietyOther" placeholder="Variety name" value="${esc(f.variety && !E.VARIETIES.some((v) => v.name === f.variety) ? f.variety : '')}" maxlength="40">
-    <fieldset style="border:0;padding:0;margin:0;display:grid;gap:6px"><legend class="small" style="font-weight:600;margin-bottom:4px">Maturity on the seed bag</legend>
-      <div class="seg">${[['unknown', 'Not sure'], ['early', 'Early'], ['medium', 'Medium'], ['late', 'Late'], ['verylate', 'Very late']].map(([k, l]) => `<label><input type="radio" name="cls" value="${k}" ${f.cls === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
+    <input id="ff-var-other" name="varietyOther" aria-label="Variety name" placeholder="Variety name" value="${esc(f.variety && !known ? f.variety : '')}" maxlength="40">
+    <fieldset><legend>Maturity on the seed bag</legend>
+      <div class="tiles five">${[['unknown', 'Not sure'], ['early', 'Early'], ['medium', 'Medium'], ['late', 'Late'], ['verylate', 'V. late']].map(([k, l]) => `<label><input type="radio" name="cls" value="${k}" ${f.cls === k ? 'checked' : ''}><b>${l}</b></label>`).join('')}</div>
     </fieldset>
-    <button class="btn" type="submit">${existing ? 'Save changes' : 'Add field'}</button>
-    ${existing ? '<button type="button" class="btn danger" id="ff-del">Delete this field</button>' : ''}
+    <button class="btn kernel" type="submit">${existing ? 'Save changes' : 'Add field'}</button>
+    ${existing ? '<button type="button" class="btn warn" id="ff-del">Delete this field</button>' : ''}
   </form>`);
   const form = $('#field-form');
   const other = $('#ff-var-other');
@@ -342,26 +426,26 @@ function openFieldForm(existing) {
     if (!navigator.geolocation) return toast('This phone does not share its location with the app.');
     $('#ff-gps').textContent = 'Finding…';
     navigator.geolocation.getCurrentPosition(
-      (p) => { form.lat.value = p.coords.latitude.toFixed(4); form.lon.value = p.coords.longitude.toFixed(4); $('#ff-gps').textContent = 'Location found'; },
+      (p) => { form.lat.value = p.coords.latitude.toFixed(4); form.lon.value = p.coords.longitude.toFixed(4); $('#ff-gps').textContent = 'Found'; },
       (e) => { $('#ff-gps').textContent = 'Use my location'; toast(e.code === 1 ? 'Location permission was refused. Type the coordinates instead.' : 'Could not get a location. Try again outside.'); },
       { enableHighAccuracy: true, timeout: 20000 });
   };
   form.onsubmit = (e) => {
     e.preventDefault();
     const lat = +form.lat.value, lon = +form.lon.value;
-    if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) return toast('Latitude must be between -90 and 90, longitude between -180 and 180.');
+    if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) return toast('Latitude must be between -90 and 90, and longitude between -180 and 180.');
     const variety = form.variety.value === '__other' ? form.varietyOther.value.trim() : form.variety.value;
     const data = { name: form.name.value.trim(), lat, lon, place: form.place.value.trim(), sowing: form.sowing.value, cls: form.cls.value, variety };
     if (existing) Object.assign(existing, data, { example: false });
     else { const nf = { id: Store.uid(), logs: [], ...data }; state.fields.push(nf); state.activeId = nf.id; }
-    persist(); closeSheet(); location.hash = '#home'; refresh();
+    persist(); closeSheet(); ctx.est = null; ctx.chat = []; location.hash = '#home'; refresh();
   };
   if (existing) $('#ff-del').onclick = (e) => {
     const b = e.currentTarget;
     if (b.dataset.armed) {
       state.fields = state.fields.filter((x) => x.id !== existing.id);
       state.activeId = state.fields[0]?.id || null; persist(); closeSheet(); ctx.est = null; refresh();
-    } else { b.dataset.armed = '1'; b.textContent = 'Tap again to delete the field and its records'; }
+    } else { b.dataset.armed = '1'; b.textContent = 'Tap again to delete it and its records'; }
   };
 }
 
@@ -369,28 +453,26 @@ function openFieldList() {
   const f = active();
   openSheet(`<h2>Your fields</h2>
   <ul class="fieldlist">${state.fields.map((x) => `<li><button data-pick="${x.id}" aria-current="${x.id === f?.id}"><b>${esc(x.name)}</b><span class="small muted">${esc(x.place || reverseLabel(x.lat, x.lon))} · sown ${fmt(x.sowing)}</span></button></li>`).join('')}</ul>
-  <div class="two"><button class="btn" data-act="new-field">Add a field</button>${f ? '<button class="btn secondary" data-act="edit-field">Edit this field</button>' : ''}</div>
-  <button class="btn ghost" data-act="refresh">Refresh weather now</button>`);
+  <div class="two"><button class="btn kernel" data-act="new-field">Add field</button>${f ? '<button class="btn line" data-act="edit-field">Edit field</button>' : ''}</div>
+  <button class="textbtn" data-act="refresh">Refresh the weather now</button>`);
   $('#sheet').querySelectorAll('[data-pick]').forEach((b) => b.onclick = () => { state.activeId = b.dataset.pick; persist(); closeSheet(); ctx.est = null; ctx.chat = []; refresh(); });
 }
 
 function openAbout() {
-  openSheet(`<h2>How this works</h2>
-  <p>Maize develops with heat, not with calendar days. The app adds up daily warmth above 10°C (growing degree days, capped at 30°C) from the weather at your field's location.</p>
-  <p>How much warmth your variety needs to mature is not known in advance, so it starts from typical values for its maturity class (or all classes if you're not sure). Every record you log, such as emergence, leaf counts or silking, checks that guess against what your crop is actually doing, and the range gets narrower.</p>
-  <p>Weather after today is uncertain. The app uses the 16-day forecast, then runs the rest of the season once with each of the last ${ctx.est?.nYears || 10} years' weather. The range covers 80% of those outcomes.</p>
+  openSheet(`<h2>How ${APP_NAME} works</h2>
+  <p>Maize develops with warmth, not with calendar days. ${APP_NAME} adds up each day's warmth above 10°C (growing degree days, capped at 30°C) from the weather at your field.</p>
+  <p>How much warmth your variety needs is not known in advance, so it starts from typical values for its maturity class, or all classes if you're not sure. Each record you log, such as emergence, leaf counts or silking, checks that guess against what your crop is doing, and the range narrows.</p>
+  <p>Weather after today is uncertain. ${APP_NAME} uses the 16-day forecast, then runs the rest of the season once with each of the last ${ctx.est?.nYears || 10} years' weather. The range covers 8 in 10 of those outcomes.</p>
   <p class="small muted">Data: Open-Meteo forecast and historical reanalysis (ERA5), NASA POWER as a backup, ISRIC SoilGrids for soil texture. Starting values for each maturity class are placeholders until they are fitted to variety trial data. Everything you log stays on this phone.</p>
-  <button class="btn secondary" data-close>Close</button>`);
+  <button class="btn line" data-close>Close</button>`);
 }
 
 // ---------- bindings ----------
 const binders = {
-  home(f) { bindCommon(f); },
   log(f) {
-    bindCommon(f);
     const form = $('#log-form');
     const sync = () => { const t = form.type.value; $('#log-value-wrap').hidden = t !== 'leaves'; form.value.required = t === 'leaves'; $('#log-help').textContent = HELP[t] || ''; };
-    form.type.onchange = sync; sync();
+    form.querySelectorAll('input[name=type]').forEach((r) => (r.onchange = sync)); sync();
     form.onsubmit = (e) => {
       e.preventDefault();
       const rec = { id: Store.uid(), type: form.type.value, date: form.date.value, note: form.note.value.trim() || undefined };
@@ -399,20 +481,20 @@ const binders = {
       f.logs.push(rec); persist();
       const before = ctx.est?.width;
       compute(); render();
-      toast(before != null && ctx.est ? `Saved. Range is now ${ctx.est.width} days wide (was ${before}).` : 'Saved.');
+      toast(before != null && ctx.est ? `Saved. The range is now ${ctx.est.width} days wide (was ${before}).` : 'Saved.');
     };
     $('#view').querySelectorAll('[data-del]').forEach((b) => b.onclick = () => {
       f.logs = f.logs.filter((l) => l.id !== b.dataset.del); persist(); compute(); render(); toast('Record deleted.');
     });
   },
-  plan(f) { bindCommon(f); },
   ask(f) {
     const ask = (q) => {
-      ctx.chat.push({ who: 'me', text: q });
-      const text = E.answer(q, { est: ctx.est, risk: ctx.risk, harvest: ctx.harvest, logs: f.logs, advice: ctx.advice ||= (ctx.wx ? E.plantingAdvice({ daily: ctx.wx.daily, fromIso: ctx.wx.today || localToday(), awc: ctx.wx.soil?.awc }) : null), fmt });
-      ctx.chat.push({ who: 'bot', text });
+      let a;
+      try { a = E.answer(q, { est: ctx.est, risk: ctx.risk, harvest: ctx.harvest, logs: f.logs, advice: advice(), fmt }); }
+      catch { a = 'I could not work that out from the data I have.'; }
+      ctx.chat.push({ q, a });
       render();
-      const c = $('#chat'); c.lastElementChild?.scrollIntoView({ block: 'nearest' });
+      $('#chat').lastElementChild?.scrollIntoView({ block: 'nearest' });
     };
     $('#view').querySelectorAll('[data-q]').forEach((b) => b.onclick = () => ask(b.dataset.q));
     $('#ask-form').onsubmit = (e) => { e.preventDefault(); const q = $('#ask-input').value.trim(); if (q) ask(q); };
@@ -426,7 +508,7 @@ function bindCommon(f) {
   v.querySelectorAll('[data-act="about"]').forEach((b) => b.onclick = (e) => { e.preventDefault(); openAbout(); });
   v.querySelectorAll('[data-act="sms"]').forEach((b) => b.onclick = async () => {
     const h = ctx.harvest, est = ctx.est;
-    const text = `${f.name}: maize likely mature ${fmtRange(est.matDates.p10, est.matDates.p90)}. Harvest ${fmtRange(h.start, h.end)}${h.best ? `, driest ${fmtRange(h.best.from, h.best.to)}` : ''}.`;
+    const text = `${APP_NAME} · ${f.name}: maize likely mature ${fmtRange(est.matDates.p10, est.matDates.p90)}. Harvest ${fmtRange(h.start, h.end)}${h.best ? `, driest ${fmtRange(h.best.from, h.best.to)}` : ''}.`;
     try { await navigator.clipboard.writeText(text); toast('Copied. Paste it into an SMS or WhatsApp.'); } catch { toast(text); }
   });
   const input = $('#photo-input');
@@ -454,7 +536,7 @@ function thumbnail(file, max) {
   });
 }
 
-// ---------- sheet, toast ----------
+// ---------- drawer, toast ----------
 function openSheet(html) {
   const s = $('#sheet'); s.innerHTML = html; s.hidden = false; $('#sheet-backdrop').hidden = false;
   s.querySelectorAll('[data-close]').forEach((b) => b.onclick = closeSheet);
@@ -472,6 +554,8 @@ function toast(msg) {
 }
 
 // ---------- boot ----------
+document.title = APP_NAME;
+$('#brand-name').textContent = APP_NAME;
 $('#field-switch').onclick = () => (state.fields.length ? openFieldList() : openFieldForm());
 $('#sheet-backdrop').onclick = closeSheet;
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
@@ -483,5 +567,5 @@ if (!state.fields.length) { state.fields.push(Store.demoField(localToday())); st
 refresh();
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('sw.js').catch(() => { /* not available in this context */ });
+  navigator.serviceWorker.register('sw.js').catch(() => { /* not available here */ });
 }
