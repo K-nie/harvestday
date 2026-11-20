@@ -1,0 +1,8 @@
+{
+  "appId": "org.harvest.maize",
+  "appName": "Harvest",
+  "webDir": "www",
+  "backgroundColor": "#1b201c",
+  "android": { "allowMixedContent": false },
+  "ios": { "contentInset": "never" }
+}

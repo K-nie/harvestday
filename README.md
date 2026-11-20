@@ -1,4 +1,4 @@
-# Maize Maturity (Phase 1 prototype)
+# Harvest (Phase 1 prototype)
 
 An installable, offline-first web app (PWA) that tells a maize farmer:
 
@@ -18,6 +18,23 @@ python3 -m http.server 8000     # then open http://localhost:8000
 ```
 
 GPS and installing to the home screen need HTTPS, so deploy with GitHub Pages (Settings → Pages → Deploy from branch → `main` / root) or any static host.
+
+## Android and iOS
+
+One codebase ships three ways. The web app is wrapped with [Capacitor](https://capacitorjs.com) 8 for the stores.
+
+| | How to build | What you need to publish |
+|---|---|---|
+| Web (installable) | GitHub Pages, via `.github/workflows/pages.yml` | Nothing |
+| Android | `npm run android` opens Android Studio; CI builds a debug APK on every push (`apps.yml`) | Google Play developer account (US$25 once) and a signing key |
+| iOS | `npm run ios` opens Xcode on a Mac; CI builds an unsigned simulator app on a macOS runner | Apple Developer Program (US$99 a year) and signing on a Mac or a cloud Mac service |
+
+```bash
+npm install
+npm run cap:sync      # copies the web app into www/ and into both native projects
+```
+
+App id: `org.harvest.maize` (change it in `capacitor.config.json` before the first store upload; it can't change afterwards). Location and camera permission texts are in `android/app/src/main/AndroidManifest.xml` and `ios/App/App/Info.plist`.
 
 ## How the estimate works
 
