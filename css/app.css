@@ -237,3 +237,4 @@ fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 10px; min-width
 .learn p { margin: 0; }
 .toggle { display: flex; align-items: center; gap: 10px; font-weight: 600; }
 .toggle input { width: 20px; height: 20px; accent-color: var(--lime, #b5d334); }
+.gps-note { margin: -8px 0 0; color: var(--ink-2); }

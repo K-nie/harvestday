@@ -2,6 +2,7 @@ import * as E from './engine.js';
 import { loadWeather, reverseLabel } from './data.js';
 import * as Store from './store.js';
 import * as Learn from './learn.js';
+import * as Locate from './locate.js';
 import { paintField } from './scene.js';
 import { BUILD } from './version.js';
 import { DEVELOPER, COPYRIGHT_HOLDER, COPYRIGHT_FROM } from './credits.js';
@@ -418,6 +419,7 @@ function openFieldForm(existing) {
   <form id="field-form">
     <label class="field" for="ff-name"><span>Field name</span><input id="ff-name" name="name" value="${esc(f.name)}" required maxlength="40" placeholder="River plot"></label>
     <div class="gps-row"><span class="muted small">Location</span><button type="button" class="btn sm" id="ff-gps">Use my location</button></div>
+    <p class="hint gps-note" id="ff-gps-note" role="status" hidden></p>
     <div class="two">
       <label class="field" for="ff-lat"><span>Latitude</span><input id="ff-lat" name="lat" value="${esc(f.lat)}" inputmode="decimal" required pattern="-?\\d+(\\.\\d+)?"></label>
       <label class="field" for="ff-lon"><span>Longitude</span><input id="ff-lon" name="lon" value="${esc(f.lon)}" inputmode="decimal" required pattern="-?\\d+(\\.\\d+)?"></label>
@@ -447,13 +449,22 @@ function openFieldForm(existing) {
     if (v) form.querySelector(`input[name="cls"][value="${v.cls}"]`).checked = true;
   };
   syncOther();
-  $('#ff-gps').onclick = () => {
-    if (!navigator.geolocation) return toast('This phone does not share its location with the app.');
-    $('#ff-gps').textContent = 'Finding…';
-    navigator.geolocation.getCurrentPosition(
-      (p) => { form.lat.value = p.coords.latitude.toFixed(4); form.lon.value = p.coords.longitude.toFixed(4); if (p.coords.altitude != null && (p.coords.altitudeAccuracy == null || p.coords.altitudeAccuracy < 50)) form.elev.value = Math.round(p.coords.altitude); $('#ff-gps').textContent = 'Found'; },
-      (e) => { $('#ff-gps').textContent = 'Use my location'; toast(e.code === 1 ? 'Location permission was refused. Type the coordinates instead.' : 'Could not get a location. Try again outside.'); },
-      { enableHighAccuracy: true, timeout: 20000 });
+  $('#ff-gps').onclick = async () => {
+    const btn = $('#ff-gps'), note = $('#ff-gps-note');
+    const app = !!globalThis.Capacitor?.isNativePlatform?.();
+    note.hidden = true;
+    if ((await Locate.permissionState()) !== 'granted') { note.textContent = `${APP_NAME} will ask to use your location. It is used only to place this field and is not shared.`; note.hidden = false; }
+    btn.textContent = 'Finding…'; btn.disabled = true;
+    try {
+      const c = await Locate.getPosition();
+      form.lat.value = c.latitude.toFixed(4); form.lon.value = c.longitude.toFixed(4);
+      if (c.altitude != null && (c.altitudeAccuracy == null || c.altitudeAccuracy < 50)) form.elev.value = Math.round(c.altitude);
+      btn.textContent = 'Found'; note.hidden = true;
+    } catch (e) {
+      btn.textContent = 'Use my location';
+      note.textContent = Locate.explain(e.code, { app }); note.hidden = false;
+      form.lat.focus();
+    } finally { btn.disabled = false; }
   };
   form.onsubmit = (e) => {
     e.preventDefault();
