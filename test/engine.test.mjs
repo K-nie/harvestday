@@ -133,3 +133,28 @@ test('highland hybrids sit in a heat-unit class, and very late is flagged', () =
   assert.equal(E.VARIETIES.find((v) => v.name === 'H614D').cls, 'medium');
   assert.ok(E.CLASSES.verylate.unsupported);
 });
+
+test('sowing advice follows the field height too', () => {
+  const daily = steady();
+  const flat = E.plantingAdvice({ daily, fromIso: '2026-02-01', weeks: 2 });
+  const high = E.plantingAdvice({ daily, fromIso: '2026-02-01', weeks: 2, offset: E.siteOffsetPrior({ elev: 1900 }, 1500, 'era5') });
+  assert.ok(high.rows[0].cells.medium.days > flat.rows[0].cells.medium.days + 5);
+});
+
+test('a logged black layer fixes the date and narrows the class', () => {
+  const daily = steady({ fcstAfter: '2026-11-25' });
+  const sow = '2026-02-01';
+  const est = E.estimate({ field: { sowing: sow, cls: 'unknown' }, daily, today: '2026-08-01', logs: [{ type: 'silk', date: '2026-04-05' }, { type: 'maturity', date: '2026-05-20' }] });
+  assert.equal(est.matDates.p50, '2026-05-20');
+  assert.ok(est.ess > 50);
+});
+
+test('a near-certain range sits outside the likely range and narrows with a milk-line record', () => {
+  const daily = steady({ fcstAfter: '2026-11-25' });
+  const sow = '2026-02-01';
+  const silk = E.estimate({ field: { sowing: sow, cls: 'medium' }, daily, today: '2026-04-20', logs: [{ type: 'silk', date: '2026-04-12' }] });
+  assert.ok(silk.mat98.lo <= silk.mat.p10 && silk.mat98.hi >= silk.mat.p90);
+  const milk = E.estimate({ field: { sowing: sow, cls: 'medium' }, daily, today: '2026-05-25', logs: [{ type: 'silk', date: '2026-04-12' }, { type: 'milkline', date: '2026-05-20' }] });
+  console.log('98% width after silking', silk.mat98.hi - silk.mat98.lo, 'after milk line', milk.mat98.hi - milk.mat98.lo);
+  assert.ok(milk.mat98.hi - milk.mat98.lo < 0.6 * (silk.mat98.hi - silk.mat98.lo));
+});

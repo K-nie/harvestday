@@ -18,6 +18,7 @@ const LOG_TYPES = {
   leaves: ['Leaf count', 'Leaves with a visible collar'],
   tassel: ['Tassels', 'Tassels on most plants'],
   silk: ['Silks', 'Silks on half the plants'],
+  milkline: ['Half milk line', 'Kernels half hard'],
   maturity: ['Black layer', 'Dark line at kernel base'],
   harvest: ['Harvested', 'The day you harvested'],
   note: ['Note', 'Anything else'],
@@ -46,7 +47,7 @@ function compute() {
   if (!f || !ctx.wx) return;
   // the phone's date, not the date the weather was fetched: an old offline cache must not freeze the season
   const today = localToday();
-  const logs = f.logs.filter((l) => ['emergence', 'leaves', 'tassel', 'silk', 'maturity'].includes(l.type));
+  const logs = f.logs.filter((l) => ['emergence', 'leaves', 'tassel', 'silk', 'milkline', 'maturity'].includes(l.type));
   try {
     ctx.est = E.estimate({ field: f, logs, daily: ctx.wx.daily, today, awc: ctx.wx.soil?.awc ?? 140, gridElev: ctx.wx.elevation ?? null, basis: ctx.wx.basis || 'era5' });
     ctx.risk = E.floweringRisk(ctx.est, { awc: ctx.wx.soil?.awc });
@@ -56,7 +57,7 @@ function compute() {
   ctx.advice = null;
 }
 function advice() {
-  if (!ctx.advice && ctx.wx) ctx.advice = E.plantingAdvice({ daily: ctx.wx.daily, fromIso: localToday(), awc: ctx.wx.soil?.awc, lat: +active()?.lat });
+  if (!ctx.advice && ctx.wx) ctx.advice = E.plantingAdvice({ daily: ctx.wx.daily, fromIso: localToday(), awc: ctx.wx.soil?.awc, lat: +active()?.lat, offset: E.siteOffsetPrior(active() || {}, ctx.wx.elevation ?? null, ctx.wx.basis || 'era5') });
   return ctx.advice;
 }
 
@@ -209,6 +210,7 @@ function adviceRows(f) {
   if (risk.droughtDays.length) rows.push({ cls: 'heat', icon: I.drop, t: 'Soil drying at flowering', s: `From ${fmt(risk.droughtDays[0].date)}. Mulch or irrigate`, href: '#ask', q: 'Is there a heat risk?' });
   if (!has('emergence')) rows.push({ cls: 'lime', icon: I.sprout, t: 'Log when seedlings came up', s: 'Starts the crop clock', href: '#log' });
   else if (!has('silk') && !has('tassel')) rows.push({ cls: 'lime', icon: I.ruler, t: 'Count leaves this week', s: 'Narrows your range', href: '#log' });
+  else if (!has('milkline') && !has('maturity')) rows.push({ cls: 'lime', icon: I.sprout, t: 'Check the kernel milk line', s: 'Log when it is halfway down. Narrows the date most', href: '#log' });
   else if (!has('maturity')) rows.push({ cls: 'lime', icon: I.sprout, t: 'Watch for the black layer', s: `Expected from ${fmt(est.matDates.p10)}`, href: '#log' });
   rows.push({ icon: I.basket, t: `Harvest ${fmtRange(harvest.start, harvest.end)}`, s: harvest.best ? `Driest days ${fmtRange(harvest.best.from, harvest.best.to)}` : 'Firms up near harvest', href: '#ask', q: 'When should I harvest?' });
   rows.push({ icon: I.cal, t: 'Plan next season', s: 'Best sowing dates here', href: '#plan' });
@@ -230,6 +232,7 @@ function viewHome(f) {
       <div class="hero-label">Ready around</div>
       <div class="big">${d}<small>${mon}</small></div>
       <p class="hero-range">Likely <b>${fmtRange(est.matDates.p10, est.matDates.p90)}${est.matLater ? ' or later' : ''}</b></p>
+      <p class="hero-range small">Almost certainly ${fmtRange(est.mat98Dates.from, est.mat98Dates.to)}${est.mat98Later ? ' or later' : ''}</p>
     </div>
     <div class="glass stage-tile">
       <div style="display:flex;justify-content:space-between;align-items:end">${plantSVG(est.stage)}<span class="code">${esc(est.stage.code)}</span></div>
@@ -302,6 +305,7 @@ const HELP = {
   leaves: 'Count the leaves with a visible collar, where the leaf meets the stem, on 5 plants. Include the dead lower leaves (look for their scars). Enter the average.',
   tassel: 'The day you first see tassels on most plants.',
   silk: 'The day silks show on about half the plants. This record narrows the range the most.',
+  milkline: 'Break a cob in the middle and look at the kernels from the side. Log the day the line between the hard yellow top and the milky base is halfway down. Black layer usually follows about two weeks later.',
   maturity: 'Break a cob. Kernels at the base show a dark line (the black layer) when the grain is fully formed.',
   harvest: 'The day you harvested. It improves forecasts for other farmers nearby.',
   note: '',
@@ -309,13 +313,13 @@ const HELP = {
 function viewLog(f) {
   const today = localToday();
   const logs = [...f.logs].sort((a, b) => b.date.localeCompare(a.date));
-  const next = !f.logs.some((l) => l.type === 'emergence') ? 'emergence' : !f.logs.some((l) => l.type === 'silk' || l.type === 'tassel') ? 'leaves' : 'maturity';
+  const next = !f.logs.some((l) => l.type === 'emergence') ? 'emergence' : !f.logs.some((l) => l.type === 'silk' || l.type === 'tassel') ? 'leaves' : !f.logs.some((l) => l.type === 'milkline' || l.type === 'maturity') ? 'milkline' : 'maturity';
   return `<div class="page-head"><h1>Log what you see</h1><p class="muted">Each record narrows the maturity range. Most useful next: <b style="color:var(--ink);font-weight:500">${LOG_TYPES[next][0].toLowerCase()}</b>.</p></div>
   <div class="stack">
     <section class="glass panel">
       <form id="log-form">
         <fieldset><legend>What did you see?</legend>
-          <div class="tiles">${['emergence', 'leaves', 'tassel', 'silk', 'maturity', 'harvest'].map((t) => `<label><input type="radio" name="type" value="${t}" ${t === next ? 'checked' : ''}><b>${LOG_TYPES[t][0]}</b><small>${LOG_TYPES[t][1]}</small></label>`).join('')}</div>
+          <div class="tiles">${['emergence', 'leaves', 'tassel', 'silk', 'milkline', 'maturity', 'harvest'].map((t) => `<label><input type="radio" name="type" value="${t}" ${t === next ? 'checked' : ''}><b>${LOG_TYPES[t][0]}</b><small>${LOG_TYPES[t][1]}</small></label>`).join('')}</div>
         </fieldset>
         <p class="muted small" id="log-help"></p>
         <div class="two">
@@ -474,6 +478,7 @@ function openAbout() {
   openSheet(`<h2>How ${APP_NAME} works</h2>
   <p>Maize develops with warmth, not with calendar days. ${APP_NAME} adds up warmth hour by hour from the weather at your field: nothing below 8°C, more as it gets warmer up to 34°C, and less again in great heat. If you give your field's height, it corrects for the difference from the weather data, which can be a few hundred metres off in hilly places.</p>
   <p>How much warmth your variety needs is not known in advance, so it starts from typical values for its maturity class, or all classes if you're not sure. Each record you log, such as emergence, leaf counts or silking, checks that guess against what your crop is doing, and the range narrows.</p>
+  <p>The "likely" range holds 8 in 10 outcomes. The "almost certainly" range is set so that in tests it held the true date 98 times in 100. It is wider, and it narrows most when you log silking and the kernel milk line.</p>
   <p>Weather after today is uncertain. ${APP_NAME} uses the 16-day forecast, trusting it less after the first week, then runs the rest of the season with each of the last ${ctx.est?.nYears || 10} years' weather. Dry soil delays silking and speeds up grain fill, and frost ends it. The range covers 8 in 10 of those outcomes.</p>
   <p class="small muted">Data: Open-Meteo forecast and historical reanalysis (ERA5), NASA POWER as a backup, ISRIC SoilGrids for soil texture. Starting values for each maturity class are fitted to public maize variety trials from Ethiopia and Nigeria. Everything you log stays on this phone.</p>
   <button class="btn" data-close>Close</button>`);
@@ -491,7 +496,7 @@ const binders = {
       if (rec.type === 'leaves') rec.value = +form.value.value;
       if (rec.date < f.sowing) return toast('That date is before sowing.');
       let warn = null;
-      if (['emergence', 'leaves', 'tassel', 'silk', 'maturity'].includes(rec.type)) {
+      if (['emergence', 'leaves', 'tassel', 'silk', 'milkline', 'maturity'].includes(rec.type)) {
         const chk = E.validateLogs(f, [...f.logs, rec], localToday()).issues.find((i) => i.log === rec);
         if (chk?.drop) return toast(`Not saved: this record ${chk.msg}.`);
         if (chk) warn = `Saved, but please check: this record ${chk.msg}.`;

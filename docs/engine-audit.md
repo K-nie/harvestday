@@ -67,3 +67,34 @@ engine's; that needs real leaf-count data. The real test is the TAMASA refit.
 - Refit the class values, grain fill, leaf rate and stress factors on the TAMASA
   records with the new engine, and check finding 8 there.
 - CHIRPS rainfall and a site bias learnt from nearby farmers both need the server.
+
+## Near-certain range (98%)
+
+The app now shows two ranges: "likely" (8 in 10 outcomes) and "almost certainly",
+the 1st to 99th percentile stretched or shrunk about the middle date by
+`RANGE98_SCALE` so that it holds the true date 98% of the time. There is also a new
+record type, the half milk line (mid-dent), which is the strongest single narrowing
+step after silking.
+
+`COVERAGE=1 node scripts/backtest.mjs - 300` reports hit rate and width. The scale
+factors were set on 600 synthetic seasons and checked on 300 fresh ones
+(`SEED_OFFSET=90000`). Average width in days, all five climates (cool highlands make
+every range much wider):
+
+| What has been logged | Hit rate of the 98% range | Width now | With neighbour bias and camera logs |
+|---|---|---|---|
+| Nothing (just sown) | 96% | 114 d | 89 d |
+| Emergence | 99% | 99 d | 78 d |
+| Leaf count | 97% | 96 d | 78 d |
+| Silking | 98% | 65 d | 53 d |
+| Half milk line | 99% | 22 d | 20 d |
+| All stages | 98% | 79 d | 64 d |
+| Silking, lowland sites | 98% | 36 d | 32 d |
+| Silking, highland sites | 98% | 99 d | 76 d (95% hit) |
+
+"Neighbour bias" simulates a site offset learnt from nearby fields to ±0.35 °C;
+"camera" simulates weekly leaf counts and near-exact flowering and milk-line dates.
+Station-corrected weather with a better forecast and 20 years of history added little
+on top of neighbour learning in this test. `RANGE98_SCALE` must be refitted on real
+records: the tails of real errors (pests, wrong variety, misread stages) are what
+decide a 98% range, and synthetic data cannot show them.

@@ -14,6 +14,10 @@ const CASES = +(process.argv[3] || 240);
 const E = NEW;
 // ABLATE=stress,frost runs the engine again with each of those switches off
 const ABLATE = (process.env.ABLATE || '').split(',').filter(Boolean);
+// LEVERS=neighbour,camera,weather simulates improvements that need data the app
+// does not have yet: a site offset learnt from nearby fields, camera stage logs, and
+// station-corrected weather with a better forecast and 20 years of history.
+const LEVERS = new Set((process.env.LEVERS || '').split(',').filter(Boolean));
 const VARIANTS = [['new', NEW], ...(other ? [['old', other]] : []), ...ABLATE.map((f) => [`-${f}`, NEW, f])];
 let r = E.rng(2026); // reseeded for each case, so variants see the same cases
 const nrm = () => { let u = 0, v = 0; while (!u) u = r(); while (!v) v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
@@ -38,7 +42,7 @@ const conv = ttTrue(27, 14) / E.gdd(27, 14);
 function weather(site, offsetGrid, seed) {
   const rr = E.rng(seed); const n3 = () => (rr() + rr() + rr() - 1.5) * 1.6;
   const grid = {}, field = {};
-  const start = '2014-01-01', end = '2027-12-31';
+  const start = '2004-01-01', end = '2027-12-31';
   let spell = 0;
   for (let i = 0; i <= E.diffDays(end, start); i++) {
     const d = E.addDays(start, i); const doy = i % 365;
@@ -64,26 +68,31 @@ function trueCrop(field, sow, cls, dryPlant) {
   const emDay = i;
   const phy1 = 58 * (1 + 0.07 * nrm()), phy2 = 33;
   const leafDay = [];
-  let t2 = 0, silkDay = null, matDay = null, stressGF = 0, soil = 0.3;
+  let t2 = 0, silkDay = null, matDay = null, milkDay = null, stressGF = 0, soil = 0.3;
+  const milkFrac = 0.8 + 0.035 * nrm();
   for (let d = emDay; d < 400; d++) {
     const w = field[E.addDays(sow, d)];
     soil = Math.min(1, Math.max(0, soil + (w.et0 * 0.9 - (w.rain > 1 ? w.rain * 0.7 : 0)) / 140));
     const stress = soil > 0.6 ? (soil - 0.6) / 0.4 : 0;
     const x = ttTrue(w.tmax, w.tmin);
     if (silkDay == null) { t2 += x * (1 - 0.15 * stress); leafDay.push(t2); if (t2 >= pre - 110) silkDay = d + 1; }
-    else { stressGF += x * (1 + 0.4 * stress); if (stressGF >= gf) { matDay = d + 1; break; } }
+    else {
+      stressGF += x * (1 + 0.4 * stress);
+      if (milkDay == null && stressGF >= milkFrac * gf) milkDay = d + 1;
+      if (stressGF >= gf) { matDay = d + 1; break; }
+    }
   }
   const collars = (d) => { const t = leafDay[d - emDay] || 0; return t <= 10 * phy1 ? t / phy1 : 10 + (t - 10 * phy1) / phy2; };
-  return { emDay, silkDay, matDay, collars, total };
+  return { emDay, silkDay, matDay, milkDay, collars, total };
 }
 
 function caseOne(k) {
-  r = E.rng(7919 * (k + 1));
+  r = E.rng(7919 * (k + 1 + +(process.env.SEED_OFFSET || 0)));
   const site = SITES[k % SITES.length];
   const gap = 200 * nrm();                         // field height minus grid height, m
   const unexplained = 0.7 * nrm();                 // °C the height gap does not explain
   const offset = 0.0065 * gap + unexplained;       // grid minus field, °C
-  const { grid, field } = weather(site, offset, 1000 + k);
+  const { grid, field } = weather(site, offset, 1000 + k + +(process.env.SEED_OFFSET || 0));
   const sow = E.addDays('2026-01-15', Math.floor(r() * 120));
   const cls = CLS[Math.floor(r() * 3)];
   const dry = r() < 0.3;
@@ -91,17 +100,28 @@ function caseOne(k) {
   if (truth.matDay == null) return null;
   const knowCls = r() < 0.5;
   const fieldIn = { sowing: sow, cls: knowCls ? cls : 'unknown', lat: site.lat, elev: r() < 0.6 ? Math.round(site.elev + gap) : null };
+  const nb = nrm(), wb = nrm();
+  if (LEVERS.has('neighbour')) fieldIn.siteBias = { mean: offset + 0.35 * nb, sd: 0.4 };
+  else if (LEVERS.has('weather')) fieldIn.siteBias = { mean: offset + 0.6 * wb, sd: 0.65 };
+  const cam = LEVERS.has('camera');
   // farmer logs, with noise and the odd mistake
-  const jitter = (d, sd) => d + Math.round(sd * nrm()) + (r() < 0.05 ? (r() < 0.5 ? -10 : 10) : 0);
+  const jitter = (d, sd) => { const e = Math.round(sd * nrm()), m = r() < 0.05 ? (r() < 0.5 ? -10 : 10) : 0; return d + (cam ? Math.round(0.4 * e) : e + m); };
   const emLog = { type: 'emergence', date: E.addDays(sow, Math.max(3, jitter(truth.emDay, 1.5))) };
   const leafD = Math.min(truth.emDay + 40, truth.silkDay - 8); // before tassels show
-  const leafLog = { type: 'leaves', date: E.addDays(sow, leafD), value: Math.max(1, Math.round(truth.collars(leafD) - (truth.collars(leafD) > 8 ? r() * 2 : 0) + nrm())) };
+  const under = r() * 2, ln = nrm();
+  const leafAt = (d) => ({ type: 'leaves', date: E.addDays(sow, d), value: Math.max(1, Math.round(truth.collars(d) - (cam ? 0 : truth.collars(d) > 8 ? under : 0) + (cam ? 0.4 : 1) * ln)) });
+  const leafLog = leafAt(leafD);
+  // the camera logs a leaf count every week until tassels
+  const camLeaves = [];
+  if (cam) for (let d = truth.emDay + 14; d < truth.silkDay - 5; d += 7) camLeaves.push(leafAt(d));
   const silkLog = { type: 'silk', date: E.addDays(sow, jitter(truth.silkDay, 2.5)) };
+  const milkLog = { type: 'milkline', date: E.addDays(sow, jitter(truth.milkDay, 2)) };
   const stages = [
     { name: 'sowing', at: 5, logs: [] },
     { name: 'emergence', at: truth.emDay + 5, logs: [emLog] },
-    { name: 'leaf count', at: leafD + 1, logs: [emLog, leafLog] },
-    { name: 'silking', at: truth.silkDay + 6, logs: [emLog, leafLog, silkLog] },
+    { name: 'leaf count', at: leafD + 1, logs: cam ? [emLog, ...camLeaves.filter((l) => l.date <= E.addDays(sow, leafD))] : [emLog, leafLog] },
+    { name: 'silking', at: truth.silkDay + 6, logs: cam ? [emLog, ...camLeaves, silkLog] : [emLog, leafLog, silkLog] },
+    { name: 'milk line', at: truth.milkDay + 3, logs: cam ? [emLog, ...camLeaves, silkLog, milkLog] : [emLog, leafLog, silkLog, milkLog] },
   ];
   const res = [];
   for (const st of stages) {
@@ -110,16 +130,17 @@ function caseOne(k) {
     const daily = {};
     for (const [d, w] of Object.entries(grid)) {
       if (d <= today) daily[d] = w;
-      else if (E.diffDays(d, today) <= 16) { const e = 0.25 * E.diffDays(d, today) ** 0.7; daily[d] = { ...w, tmax: w.tmax + e * nrm(), tmin: w.tmin + e * nrm(), src: 'fcst' }; }
+      else if (E.diffDays(d, today) <= 16) { const e = (LEVERS.has('weather') ? 0.15 : 0.25) * E.diffDays(d, today) ** 0.7; daily[d] = { ...w, tmax: w.tmax + e * nrm(), tmin: w.tmin + e * nrm(), src: 'fcst' }; }
     }
     // keep only the needed history (sowing minus 11 years onward)
-    for (const d of Object.keys(daily)) if (d < E.addDays(sow, -12 * 365)) delete daily[d];
+    const years = LEVERS.has('weather') ? 20 : 10;
+    for (const d of Object.keys(daily)) if (d < E.addDays(sow, -(years + 2) * 365)) delete daily[d];
     const row = { site: site.name, stage: st.name, dry, truth: truth.matDay };
     for (const [label, eng, flag] of VARIANTS) {
       if (flag) NEW.MODEL[flag] = false;
       try {
-        const est = eng.estimate({ field: fieldIn, logs: st.logs.filter((l) => l.date <= today), daily, today, gridElev: site.elev });
-        row[label] = { p10: est.mat.p10, p50: est.mat.p50, p90: est.mat.p90 };
+        const est = eng.estimate({ field: fieldIn, logs: st.logs.filter((l) => l.date <= today), daily, today, gridElev: site.elev, years });
+        row[label] = { p10: est.mat.p10, p50: est.mat.p50, p90: est.mat.p90, ...(est.matQ || {}), ...(est.mat98 ? { lo98: est.mat98.lo, hi98: est.mat98.hi } : {}) };
       } catch (e) { row[label] = { err: e.message }; }
       if (flag) NEW.MODEL[flag] = true;
     }
@@ -139,6 +160,30 @@ const summ = (sel, label) => {
   return { n: xs.length, median: errs[Math.floor(errs.length / 2)] ?? NaN, mean: errs.reduce((a, b) => a + b, 0) / (errs.length || 1), bias, cover, fail };
 };
 const fmt = (s) => `${String(s.n).padStart(4)}  ${s.mean.toFixed(1).padStart(5)} ${String(s.median).padStart(4)} ${s.bias.toFixed(1).padStart(6)}  ${(100 * s.cover).toFixed(0).padStart(3)}%${s.fail ? `  ${s.fail} failed` : ''}`;
+if (process.env.COVERAGE) {
+  // hit rate and width of the engine's 80, 90 and 98% ranges, and how much the 98%
+  // range must be stretched (about its middle) to hold the true date 98% of the time
+  const st = ['sowing', 'emergence', 'leaf count', 'silking', 'milk line'];
+  console.log(`levers: ${[...LEVERS].join(', ') || 'none'}`);
+  console.log('stage             | 80%: hit width | 90%: hit width | 98%: hit width | scale for exactly 98% -> width | app 98% range');
+  const sel = { all: () => true, 'lowland, silked': (x) => /lowland/.test(x.site) && x.stage === 'silking', 'highland, silked': (x) => /highland/.test(x.site) && x.stage === 'silking' };
+  for (const g of [...st, ...Object.keys(sel)]) {
+    const xs = rows.filter((x) => (sel[g] ? sel[g](x) : x.stage === g) && x.new && !x.new.err);
+    const cell = (lo, hi) => {
+      const hit = xs.filter((x) => x.truth >= x.new[lo] && x.truth <= x.new[hi]).length / xs.length;
+      const w = xs.reduce((a, x) => a + x.new[hi] - x.new[lo], 0) / xs.length;
+      return `${(100 * hit).toFixed(0).padStart(3)}% ${w.toFixed(0).padStart(4)} d`;
+    };
+    let f = 0.5;
+    for (; f < 4; f += 0.05) {
+      const hit = xs.filter((x) => x.truth >= x.new.p50 - f * (x.new.p50 - x.new.p01) && x.truth <= x.new.p50 + f * (x.new.p99 - x.new.p50)).length / xs.length;
+      if (hit >= 0.98) break;
+    }
+    const w98 = xs.reduce((a, x) => a + f * (x.new.p99 - x.new.p01), 0) / xs.length;
+    console.log(`${g.padEnd(17)} | ${cell('p10', 'p90')}    | ${cell('p05', 'p95')}    | ${cell('p01', 'p99')}    | x${f.toFixed(2)} -> ${w98.toFixed(0).padStart(3)} d  | app: ${cell('lo98', 'hi98')}`);
+  }
+  process.exit(0);
+}
 const groups = [
   ['all', () => true],
   ...['sowing', 'emergence', 'leaf count', 'silking'].map((s) => [`stage: ${s}`, (x) => x.stage === s]),

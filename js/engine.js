@@ -79,7 +79,15 @@ export const MODEL = {
 };
 
 // Likelihood widths for farmer logs (TT), heavy-tailed (Student t, 4 d.f.).
-export const OBS_SD = { tassel: 84, silk: 72, maturity: 84 };
+export const OBS_SD = { tassel: 84, silk: 72, maturityDays: 5, milkDays: 3 };
+// Half milk line (the hard starch reaches halfway down the kernel, mid-dent) comes at
+// about 80% of grain fill, roughly two weeks before black layer. Provisional.
+export const MILK_FRAC = 0.8, MILK_FRAC_SD = 0.04;
+// The near-certain range is the 1st to 99th percentile, stretched or shrunk about the
+// middle date so that it holds the true date 98% of the time. Factors by what has been
+// logged, from the synthetic back-test (scripts/backtest.mjs with COVERAGE=1).
+// Provisional: refit on trial data and, later, on farmers' own records.
+export const RANGE98_SCALE = { none: 1.25, emergence: 1.1, leaves: 1.15, flowering: 1.05, milkline: 0.9, maturity: 0 };
 const T_DF = 4;
 
 // Unknown variety mix by altitude zone. Very late types have no trial support.
@@ -190,7 +198,7 @@ function et0Of(d, lat, iso) {
 
 // ---------- weather scenarios ----------
 // Offsets are evaluated on a grid so each scenario's cumulative TT is computed once.
-export const OFF_MIN = -6, OFF_STEP = 0.25, OFF_N = 49;
+export const OFF_MIN = -8, OFF_STEP = 0.25, OFF_N = 65;
 const offIndex = (dT) => Math.max(0, Math.min(OFF_N - 1, Math.round((dT - OFF_MIN) / OFF_STEP)));
 const offValue = (i) => OFF_MIN + i * OFF_STEP;
 
@@ -328,6 +336,8 @@ export function validateLogs(field, logs = [], today = null) {
     } else if (l.type === 'emergence' && [ta, si, ma].some((x) => x && x.date <= l.date)) { msg = 'comes after flowering or maturity'; drop = true; }
     else if (l.type === 'emergence' && diffDays(l.date, field.sowing) > 45) msg = 'is more than 45 days after sowing';
     else if (l.type === 'silk' && ta && diffDays(ta.date, l.date) > 10) msg = 'is more than 10 days before tassels';
+    else if (l.type === 'milkline' && (si || ta) && diffDays(l.date, (si || ta).date) < 15) { msg = 'is less than 15 days after flowering'; drop = true; }
+    else if (l.type === 'milkline' && ma && l.date > ma.date) { msg = 'comes after black layer'; drop = true; }
     else if (l.type === 'maturity' && (si || ta) && diffDays(l.date, (si || ta).date) < 25) { msg = 'is less than 25 days after flowering'; drop = true; }
     if (msg) issues.push({ log: l, msg, drop });
   }
@@ -340,16 +350,16 @@ export function validateLogs(field, logs = [], today = null) {
 // logs: [{ type: 'emergence'|'leaves'|'tassel'|'silk'|'maturity', date, value? }]
 // gridElev: height of the weather grid point (Open-Meteo 'elevation'), m
 // basis: 'era5' (default) or 'power' when NASA POWER supplied the history
-export function estimate({ field, logs = [], daily, today, n = 2000, seed = 7, awc = 140, gridElev = null, basis = 'era5' }) {
-  const out = runEstimate({ field, logs, daily, today, n, seed, awc, gridElev, basis });
+export function estimate({ field, logs = [], daily, today, n = 2000, seed = 7, awc = 140, gridElev = null, basis = 'era5', years = 10 }) {
+  const out = runEstimate({ field, logs, daily, today, n, seed, awc, gridElev, basis, years });
   if (out.ess < 200 && n < 8000) {
-    const more = runEstimate({ field, logs, daily, today, n: 8000, seed: seed + 1, awc, gridElev, basis });
+    const more = runEstimate({ field, logs, daily, today, n: 8000, seed: seed + 1, awc, gridElev, basis, years });
     if (more.ess > out.ess) return more;
   }
   return out;
 }
 
-function siteOffsetPrior(field, gridElev, basis) {
+export function siteOffsetPrior(field, gridElev, basis) {
   let mean = 0, sd = OFFSET_SD;
   const fe = field.elev != null && field.elev !== '' ? +field.elev : null;
   if (MODEL.elevation && fe != null && isFinite(fe) && gridElev != null && isFinite(gridElev)) {
@@ -363,9 +373,9 @@ function siteOffsetPrior(field, gridElev, basis) {
   return { mean, sd };
 }
 
-function runEstimate({ field, logs, daily, today, n, seed, awc, gridElev, basis }) {
+function runEstimate({ field, logs, daily, today, n, seed, awc, gridElev, basis, years }) {
   const sow = field.sowing;
-  const { scenarios, lastKnown, lastObs, known, obsTrack } = buildScenarios(daily, sow, SEASON_DAYS);
+  const { scenarios, lastKnown, lastObs, known, obsTrack } = buildScenarios(daily, sow, SEASON_DAYS, years);
   if (!scenarios.length) throw new Error('Not enough weather history for this location.');
   const r = rng(seed);
   const todayIdx = diffDays(today, sow);
@@ -386,6 +396,7 @@ function runEstimate({ field, logs, daily, today, n, seed, awc, gridElev, basis 
   const tasselLog = byType('tassel')[0];
   const silkLog = byType('silk')[0];
   const matLog = byType('maturity')[0];
+  const milkLog = byType('milkline')[0];
   const idxOf = (iso) => Math.max(0, diffDays(iso, sow));
   const ttAt = (iso, oi) => obsTrack.cum(oi)[Math.min(idxOf(iso) + 1, SEASON_DAYS)];
 
@@ -422,6 +433,7 @@ function runEstimate({ field, logs, daily, today, n, seed, awc, gridElev, basis 
       pre: preMean + PRE_SD_SHARE * c.ttSd * z + photoTT,
       gf: gfMean + Math.hypot(GF_CV * gfMean, GF_MODEL_SD, highAlt ? 0.25 * gfMean : 0) * normal(r) + 0.3 * c.ttSd * z,
       phy: 1 + PHYLLO_SD * normal(r),
+      milk: MILK_FRAC + MILK_FRAC_SD * normal(r),
       ttEm: Math.max(40, EM_TT + EM_SD * normal(r)),
       sc: Math.floor(r() * scenarios.length),
       lw: 0,
@@ -461,7 +473,6 @@ function runEstimate({ field, logs, daily, today, n, seed, awc, gridElev, basis 
     }
     if (silkLog) lw += logT(ttAt(silkLog.date, oi), silkTT, OBS_SD.silk);
     else if (tasselLog) lw += logT(ttAt(tasselLog.date, oi), tasselTT, OBS_SD.tassel);
-    if (matLog) lw += logT(ttAt(matLog.date, oi), silkTT + s.gf, OBS_SD.maturity);
     s.lw = lw;
     s.silkTT = silkTT;
     s.silkDay = dayAt(cum, silkTT);
@@ -476,6 +487,15 @@ function runEstimate({ field, logs, daily, today, n, seed, awc, gridElev, basis 
         if (sc.days[i] && sc.days[i].tmin - s.dT <= FROST_T) { matDay = i + 1; s.frost = true; break; }
       }
     }
+    if (milkLog && s.silkDay != null) {
+      const st = withStress && MODEL.stress ? stressOf.get(s.sc) : null;
+      const gcum = st ? st.gcum(oi) : cum;
+      const md = dayAt(gcum, gcum[s.silkDay] + s.milk * s.gf) ?? SEASON_DAYS;
+      lw += logT(idxOf(milkLog.date), md, OBS_SD.milkDays);
+    }
+    // a logged black layer is compared in days, after drought and frost have had their effect
+    if (matLog) lw += logT(idxOf(matLog.date), matDay ?? SEASON_DAYS, OBS_SD.maturityDays);
+    s.lw = lw;
     s.matTT = silkTT + s.gf;
     s.censored = matDay == null;
     s.silkDay = s.silkDay ?? SEASON_DAYS;
@@ -523,8 +543,16 @@ function runEstimate({ field, logs, daily, today, n, seed, awc, gridElev, basis 
 
   const q = (key, p) => wquantile(valid, key, p);
   let mat = { p10: q('matDay', 0.1), p50: q('matDay', 0.5), p90: q('matDay', 0.9) };
+  // outer quantiles, for the near-certain range
+  const matQ = { p01: q('matDay', 0.01), p05: q('matDay', 0.05), p95: q('matDay', 0.95), p99: q('matDay', 0.99) };
   const silk = { p10: q('silkDay', 0.1), p50: q('silkDay', 0.5), p90: q('silkDay', 0.9) };
-  if (matLog) { const d = idxOf(matLog.date); mat = { p10: d, p50: d, p90: d }; }
+  const stageKey = matLog ? 'maturity' : milkLog ? 'milkline' : silkLog || tasselLog ? 'flowering' : leafLogs.length ? 'leaves' : emergLog ? 'emergence' : 'none';
+  const f98 = RANGE98_SCALE[stageKey];
+  let mat98 = {
+    lo: Math.max(Math.max(0, todayIdx), Math.round(mat.p50 - f98 * (mat.p50 - matQ.p01))),
+    hi: Math.min(SEASON_DAYS, Math.round(mat.p50 + f98 * (matQ.p99 - mat.p50))),
+  };
+  if (matLog) { const d = idxOf(matLog.date); mat = { p10: d, p50: d, p90: d }; mat98 = { lo: d, hi: d }; }
   const width = mat.p90 - mat.p10;
   let level = width <= 10 ? 2 : width <= 20 ? 1 : 0;
   if (ess < 200) warnings.push({ code: 'low-ess', msg: 'Your records do not fit together well. Check the dates, as the range may be off.' });
@@ -552,10 +580,11 @@ function runEstimate({ field, logs, daily, today, n, seed, awc, gridElev, basis 
 
   return {
     sowing: sow, today, todayIdx, lastKnown, lastObs, scenarios, known, samples: valid, ess,
-    mat, silk, width, confidence, confScore, clsPost, stage, warnings, censored, frostShare,
+    mat, matQ, silk, width, confidence, confScore, clsPost, stage, warnings, censored, frostShare,
     offset: { mean: wquantile(valid, 'dT', 0.5), prior }, lat, elev, awc,
     matLater: mat.p90 >= SEASON_DAYS,
     matDates: dates(mat), silkDates: dates(silk),
+    mat98, mat98Dates: { from: addDays(sow, mat98.lo), to: addDays(sow, mat98.hi) }, mat98Later: mat98.hi >= SEASON_DAYS,
     nYears: scenarios.length,
     reason: explainRange({ field, logs: usable, confidence, emergLog, leafLogs, silkLog, tasselLog }),
   };
@@ -721,7 +750,7 @@ export function harvestWindow(est, { m = 300 } = {}) {
 // ---------- planting advice ----------
 // For each candidate sowing date and maturity class, run every past year with a few
 // draws of variety heat need and site offset, and count seasons without a setback.
-export function plantingAdvice({ daily, fromIso, weeks = 26, step = 14, awc = 140, years = 11, lat = null, draws = 3, seed = 5 }) {
+export function plantingAdvice({ daily, fromIso, weeks = 26, step = 14, awc = 140, years = 11, lat = null, draws = 3, seed = 5, offset = { mean: 0, sd: OFFSET_SD } }) {
   const classes = Object.keys(CLASSES).filter((k) => !CLASSES[k].unsupported);
   const r = rng(seed);
   const rows = [];
@@ -737,7 +766,7 @@ export function plantingAdvice({ daily, fromIso, weeks = 26, step = 14, awc = 14
         for (let k = 0; k < draws; k++) {
           const z = normal(r);
           const tt = c.ttMean + c.ttSd * z;
-          const cum = sc.track.cum(offIndex(OFFSET_SD * normal(r)));
+          const cum = sc.track.cum(offIndex(-(offset.mean + offset.sd * normal(r))));
           const silkDay = dayAt(cum, SILK_RATIO * tt);
           const matDay = dayAt(cum, tt);
           if (silkDay == null || matDay == null) { n++; continue; } // did not mature: a setback
