@@ -470,7 +470,7 @@ function openAbout() {
   <p>Maize develops with warmth, not with calendar days. ${APP_NAME} adds up each day's warmth above 10°C (growing degree days, capped at 30°C) from the weather at your field.</p>
   <p>How much warmth your variety needs is not known in advance, so it starts from typical values for its maturity class, or all classes if you're not sure. Each record you log, such as emergence, leaf counts or silking, checks that guess against what your crop is doing, and the range narrows.</p>
   <p>Weather after today is uncertain. ${APP_NAME} uses the 16-day forecast, then runs the rest of the season once with each of the last ${ctx.est?.nYears || 10} years' weather. The range covers 8 in 10 of those outcomes.</p>
-  <p class="small muted">Data: Open-Meteo forecast and historical reanalysis (ERA5), NASA POWER as a backup, ISRIC SoilGrids for soil texture. Starting values for each maturity class are placeholders until they are fitted to variety trial data. Everything you log stays on this phone.</p>
+  <p class="small muted">Data: Open-Meteo forecast and historical reanalysis (ERA5), NASA POWER as a backup, ISRIC SoilGrids for soil texture. Starting values for each maturity class are fitted to public maize variety trials from Ethiopia and Nigeria. Everything you log stays on this phone.</p>
   <button class="btn" data-close>Close</button>`);
 }
 
