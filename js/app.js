@@ -2,6 +2,8 @@ import * as E from './engine.js';
 import { loadWeather, reverseLabel } from './data.js';
 import * as Store from './store.js';
 import { paintField } from './scene.js';
+import { BUILD } from './version.js';
+import { DEVELOPER, COPYRIGHT_HOLDER, COPYRIGHT_FROM } from './credits.js';
 
 export const APP_NAME = 'HarvestDay';
 
@@ -471,7 +473,19 @@ function openAbout() {
   <p>How much warmth your variety needs is not known in advance, so it starts from typical values for its maturity class, or all classes if you're not sure. Each record you log, such as emergence, leaf counts or silking, checks that guess against what your crop is doing, and the range narrows.</p>
   <p>Weather after today is uncertain. ${APP_NAME} uses the 16-day forecast, then runs the rest of the season once with each of the last ${ctx.est?.nYears || 10} years' weather. The range covers 8 in 10 of those outcomes.</p>
   <p class="small muted">Data: Open-Meteo forecast and historical reanalysis (ERA5), NASA POWER as a backup, ISRIC SoilGrids for soil texture. Starting values for each maturity class are fitted to public maize variety trials from Ethiopia and Nigeria. Everything you log stays on this phone.</p>
+  ${creditsBlock()}
   <button class="btn" data-close>Close</button>`);
+}
+
+function creditsBlock() {
+  const year = Math.max(COPYRIGHT_FROM, Number((BUILD.date || '').slice(0, 4)) || new Date().getFullYear());
+  const years = year > COPYRIGHT_FROM ? `${COPYRIGHT_FROM}–${year}` : `${COPYRIGHT_FROM}`;
+  const ver = BUILD.build ? `Version ${BUILD.name} (build ${BUILD.build})` : 'Development version';
+  return `<div class="credits">
+    <p class="ver">${esc(ver)}${BUILD.commit ? ` <span>· ${esc(BUILD.commit)}</span>` : ''}</p>
+    <p>Developed by ${esc(DEVELOPER)}</p>
+    <p>© ${years} ${esc(COPYRIGHT_HOLDER)}. All rights reserved.</p>
+  </div>`;
 }
 
 // ---------- bindings ----------

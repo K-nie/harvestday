@@ -1,5 +1,10 @@
 apply plugin: 'com.android.application'
 
+// Version name and code are written by scripts/version.mjs (npm run build:web). Defaults if it hasn't run.
+def hdVersion = new Properties()
+def hdVersionFile = file('version.properties')
+if (hdVersionFile.exists()) hdVersionFile.withInputStream { hdVersion.load(it) }
+
 android {
     namespace = "org.harvest.maize"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +12,8 @@ android {
         applicationId "org.harvest.maize"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode hdVersion.getProperty('versionCode', '1') as int
+        versionName hdVersion.getProperty('versionName', '0.0.0')
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
