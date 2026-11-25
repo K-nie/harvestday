@@ -36,6 +36,14 @@ npm run cap:sync      # copies the web app into www/ and into both native projec
 
 App id: `org.harvestday.app` (change it in `capacitor.config.json` before the first store upload; it can't change afterwards). Location and camera permission texts are in `android/app/src/main/AndroidManifest.xml` and `ios/App/App/Info.plist`.
 
+## Version numbers
+
+The version updates itself as work is committed. `npm run build:web` (also run by `cap:sync` and CI) reads major and minor from `package.json` and adds the git commit count: `0.2` plus 14 commits gives **0.2.14**, build **14**. `scripts/version.mjs` stamps that into the web app (About sheet), Android (`versionName`/`versionCode`) and iOS (`MARKETING_VERSION`/`CURRENT_PROJECT_VERSION`). Raise major or minor in `package.json` for a milestone release. CI checks out full history so the count is right.
+
+## Copyright
+
+Developed by Benjamin Narh-Madey. © 2026 Benjamin Narh-Madey. All rights reserved. The credit shown in the app lives in `js/credits.js`.
+
 ## How the estimate works
 
 | Piece | Phase 1 method | Where |
