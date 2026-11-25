@@ -15,14 +15,26 @@ export const HEAT_T = 35; // °C, heat stress threshold at flowering
 export const PHYLLOCHRON = 47; // °C·d per leaf with a visible collar (base 10)
 export const SEASON_DAYS = 260;
 
-// Priors in °C·d from sowing to black layer. Placeholder values for typical
-// tropical hybrids, to be refitted from trial data (CIMMYT, national catalogues).
+// Priors in °C·d from sowing to black layer, computed on Open-Meteo (ERA5)
+// daily temperatures. Fitted to the CIMMYT TAMASA Ethiopia 2016 phenology trials
+// (20 varieties, 4 sites at 1,230-2,150 m, 3 sowing dates each) and checked
+// against Nigerian savanna trials. See docs/calibration.md. A class is a heat-unit
+// class: highland hybrids that take 180+ days in the cold need about as many
+// °C·d as mid-altitude medium hybrids. "Very late" has the least evidence.
 export const CLASSES = {
-  early:     { label: 'Early',      ttMean: 1200, ttSd: 80 },
-  medium:    { label: 'Medium',     ttMean: 1400, ttSd: 90 },
-  late:      { label: 'Late',       ttMean: 1600, ttSd: 100 },
-  verylate:  { label: 'Very late',  ttMean: 1800, ttSd: 110 },
+  early:     { label: 'Early',      ttMean: 1300, ttSd: 85 },
+  medium:    { label: 'Medium',     ttMean: 1450, ttSd: 95 },
+  late:      { label: 'Late',       ttMean: 1550, ttSd: 100 },
+  verylate:  { label: 'Very late',  ttMean: 1650, ttSd: 110 },
 };
+// Location bias between the gridded weather and the field: in the trials it was
+// consistent at a site (-10% to +12%) and had an SD of about 8% across sites.
+export const K_SD = 0.09;
+// Silking (flowering) as a fraction of sowing-to-black-layer thermal time.
+export const SILK_RATIO = 0.51;
+export const SILK_RATIO_SD = 0.04;
+// Sowing to emergence, °C·d.
+export const EM_TT = 80;
 export const UNKNOWN_MIX = { early: 0.25, medium: 0.4, late: 0.25, verylate: 0.1 };
 
 // Approximate maturity classes from public seed-company descriptions.
@@ -166,9 +178,9 @@ export function estimate({ field, logs = [], daily, today, n = 2000, seed = 7 })
     const s = {
       cls,
       ttMat: c.ttMean + c.ttSd * normal(r),
-      k: 1 + 0.06 * normal(r),          // local thermal bias (grid weather vs field)
-      ratio: 0.53 + 0.02 * normal(r),  // silking as a fraction of TTmat
-      ttEm: 75 + 15 * normal(r),        // sowing to emergence
+      k: 1 + K_SD * normal(r),          // local thermal bias (grid weather vs field)
+      ratio: SILK_RATIO + SILK_RATIO_SD * normal(r), // silking as a fraction of TTmat
+      ttEm: EM_TT + 15 * normal(r),        // sowing to emergence
       scen: scenarios[Math.floor(r() * scenarios.length)],
       w: 1,
     };
@@ -185,7 +197,7 @@ export function estimate({ field, logs = [], daily, today, n = 2000, seed = 7 })
       const expected = Math.max(0, since / PHYLLOCHRON);
       s.w *= npdf(+l.value, expected, 1.2);
     }
-    const ttSilk = s.ratio * s.ttMat + (s.ttEm - 75);
+    const ttSilk = s.ratio * s.ttMat + (s.ttEm - EM_TT);
     // A leaf count with no tassel logged yet means tasselling had not happened on that date.
     const lastLeaf = leafLogs[leafLogs.length - 1];
     if (lastLeaf && !tasselLog && !silkLog) {
@@ -196,10 +208,10 @@ export function estimate({ field, logs = [], daily, today, n = 2000, seed = 7 })
     }
     if (silkLog) s.w *= npdf(s.k * ttAt(silkLog.date), ttSilk, 25);
     else if (tasselLog) s.w *= npdf(s.k * ttAt(tasselLog.date), ttSilk - 45, 35);
-    if (matLog) s.w *= npdf(s.k * ttAt(matLog.date), s.ttMat + (s.ttEm - 75), 20);
+    if (matLog) s.w *= npdf(s.k * ttAt(matLog.date), s.ttMat + (s.ttEm - EM_TT), 20);
 
     s.silkTT = ttSilk;
-    s.matTT = s.ttMat + (s.ttEm - 75);
+    s.matTT = s.ttMat + (s.ttEm - EM_TT);
     s.silkDay = dayAtTT(s.scen.cum, s.silkTT, s.k);
     s.matDay = dayAtTT(s.scen.cum, s.matTT, s.k);
     S.push(s);
@@ -409,7 +421,7 @@ export function plantingAdvice({ daily, fromIso, weeks = 26, step = 14, awc = 14
       const c = CLASSES[cls];
       let good = 0, est = 0, heat = 0, dryStart = 0, dryFlower = 0, dryFill = 0, n = 0, matDaysSum = 0;
       for (const sc of scenarios) {
-        const silkDay = dayAtTT(sc.cum, 0.53 * c.ttMean, 1);
+        const silkDay = dayAtTT(sc.cum, SILK_RATIO * c.ttMean, 1);
         const matDay = dayAtTT(sc.cum, c.ttMean, 1);
         if (silkDay == null || matDay == null) continue;
         n++; matDaysSum += matDay;

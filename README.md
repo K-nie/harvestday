@@ -41,7 +41,7 @@ App id: `org.harvestday.app` (change it in `capacitor.config.json` before the fi
 | Piece | Phase 1 method | Where |
 |---|---|---|
 | Thermal time | Growing degree days, base 10 °C, capped at 30 °C | `js/engine.js` `gdd` |
-| Prior | Thermal time to black layer by maturity class (early 1200, medium 1400, late 1600, very late 1800 °C·d; mixture when unknown) | `CLASSES` |
+| Prior | Thermal time to black layer by maturity class (early 1300, medium 1450, late 1550, very late 1650 °C·d on ERA5 weather; mixture when unknown) | `CLASSES` |
 | Future weather | Observed → 16-day forecast → each of the last 10 years for the same dates | `buildScenarios` |
 | Updating | 2000 Monte Carlo samples (variety thermal need, local thermal bias, silking ratio, emergence) re-weighted by each log | `estimate` |
 | Harvest window | Dry-down from ~32 % to 20 % grain moisture; best 3-day dry stretch | `harvestWindow` |
@@ -49,7 +49,7 @@ App id: `org.harvestday.app` (change it in `capacitor.config.json` before the fi
 | Planting advice | Establishment rain, heat and dry soil at flowering, rain ending in grain fill, per past year | `plantingAdvice` |
 | Ask | Rule-based plain-language answers from the estimate | `answer` |
 
-The class priors and the variety list are **placeholders** until they are fitted to variety trial data (CIMMYT, national catalogues). Phase 1's "done when" is a back-test on that data: the 80 % range should contain the true date at least 80 % of the time, with under 7 days error once flowering is logged.
+The class priors, location bias, silking ratio and emergence values are fitted to the CIMMYT TAMASA Ethiopia 2016 phenology trials and checked against Nigerian savanna trials; see [docs/calibration.md](docs/calibration.md). In the back-test the 80 % range contained the true black-layer date 85 % of the time, with about 7 days mean error once flowering is logged. The variety-to-class list is still approximate.
 
 ## Data sources (called from the phone, no server)
 
