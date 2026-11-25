@@ -67,7 +67,7 @@
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Harvest uses your location to get the weather and soil for your field.</string>
+	<string>HarvestDay uses your location to place your field and get the weather and soil there. It is not shared.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Take photos of your maize to keep with your field records.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
