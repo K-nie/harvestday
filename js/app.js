@@ -1,6 +1,7 @@
 import * as E from './engine.js';
 import { loadWeather, reverseLabel } from './data.js';
 import * as Store from './store.js';
+import * as Learn from './learn.js';
 import { paintField } from './scene.js';
 import { BUILD } from './version.js';
 import { DEVELOPER, COPYRIGHT_HOLDER, COPYRIGHT_FROM } from './credits.js';
@@ -28,7 +29,7 @@ const LOG_TYPES = {
 };
 
 let state = Store.load();
-const ctx = { wx: null, est: null, risk: null, harvest: null, advice: null, error: null, loading: false, chat: [] };
+const ctx = { siteBias: null, wx: null, est: null, risk: null, harvest: null, advice: null, error: null, loading: false, chat: [] };
 
 function active() { return state.fields.find((f) => f.id === state.activeId) || state.fields[0] || null; }
 function persist() { if (!Store.save(state)) toast('Could not save on this phone. Storage may be full.'); }
@@ -51,7 +52,15 @@ function compute() {
   const today = localToday();
   const logs = f.logs.filter((l) => ['emergence', 'leaves', 'tassel', 'silk', 'milkline', 'maturity'].includes(l.type));
   try {
-    ctx.est = E.estimate({ field: f, logs, daily: ctx.wx.daily, today, awc: ctx.wx.soil?.awc ?? 140, gridElev: ctx.wx.elevation ?? null, basis: ctx.wx.basis || 'era5' });
+    const run = { logs, daily: ctx.wx.daily, today, awc: ctx.wx.soil?.awc ?? 140, gridElev: ctx.wx.elevation ?? null, basis: ctx.wx.basis || 'era5' };
+    // learn this season's warmth correction first (without neighbours), then start from what nearby seasons showed
+    if (!f.example) {
+      const before = JSON.stringify(state.siteRecords || []);
+      try { state.siteRecords = Learn.learnSeason(f, state.siteRecords, run); } catch { /* learning is a bonus, never block the estimate */ }
+      if (JSON.stringify(state.siteRecords) !== before) persist();
+    }
+    ctx.siteBias = f.example ? null : Learn.siteBiasFor(f, state.siteRecords);
+    ctx.est = E.estimate({ field: ctx.siteBias ? { ...f, siteBias: ctx.siteBias } : f, ...run });
     ctx.risk = E.floweringRisk(ctx.est, { awc: ctx.wx.soil?.awc });
     ctx.harvest = E.harvestWindow(ctx.est);
     ctx.error = null;
@@ -59,7 +68,7 @@ function compute() {
   ctx.advice = null;
 }
 function advice() {
-  if (!ctx.advice && ctx.wx) ctx.advice = E.plantingAdvice({ daily: ctx.wx.daily, fromIso: localToday(), awc: ctx.wx.soil?.awc, lat: +active()?.lat, offset: E.siteOffsetPrior(active() || {}, ctx.wx.elevation ?? null, ctx.wx.basis || 'era5') });
+  if (!ctx.advice && ctx.wx) ctx.advice = E.plantingAdvice({ daily: ctx.wx.daily, fromIso: localToday(), awc: ctx.wx.soil?.awc, lat: +active()?.lat, offset: E.siteOffsetPrior(ctx.siteBias ? { ...active(), siteBias: ctx.siteBias } : (active() || {}), ctx.wx.elevation ?? null, ctx.wx.basis || 'era5') });
   return ctx.advice;
 }
 
@@ -273,7 +282,7 @@ function viewHome(f) {
     </div>
     <input type="file" accept="image/*" capture="environment" id="photo-input" hidden>
   </div>
-  <footer class="src">Weather: ${esc((ctx.wx.sources || []).join(', '))}. Soil: ${esc(ctx.wx.soil?.src || '')}${ctx.wx.soil?.awc ? `, about ${ctx.wx.soil.awc} mm of water per metre` : ''}. After the forecast, the season is run with each of the last ${est.nYears} years. <a href="#" data-act="about">How this works</a></footer>`;
+  <footer class="src">Weather: ${esc((ctx.wx.sources || []).join(', '))}. Soil: ${esc(ctx.wx.soil?.src || '')}${ctx.wx.soil?.awc ? `, about ${ctx.wx.soil.awc} mm of water per metre` : ''}. After the forecast, the season is run with each of the last ${est.nYears} years.${ctx.siteBias ? ` Warmth correction learnt from ${ctx.siteBias.n === 1 ? 'one earlier season' : `${ctx.siteBias.n} earlier seasons`} on this phone within 40 km.` : ''} <a href="#" data-act="about">How this works</a></footer>`;
 }
 
 function alertPanel(risk, est) {
@@ -472,8 +481,21 @@ function openFieldList() {
   openSheet(`<h2>Your fields</h2>
   <ul class="fieldlist">${state.fields.map((x) => `<li><button data-pick="${x.id}" aria-current="${x.id === f?.id}"><b>${esc(x.name)}</b><span class="small muted">${esc(x.place || reverseLabel(x.lat, x.lon))} · sown ${fmt(x.sowing)}</span></button></li>`).join('')}</ul>
   <div class="two"><button class="btn lime" data-act="new-field">Add field</button>${f ? '<button class="btn" data-act="edit-field">Edit field</button>' : ''}</div>
-  <button class="linkbtn" data-act="refresh">Refresh the weather now</button>`);
+  <button class="linkbtn" data-act="refresh">Refresh the weather now</button>
+  ${learnBlock()}`);
+  const share = $('#share-site');
+  if (share) share.onchange = () => { state.shareSite = share.checked; persist(); toast(share.checked ? 'Thank you. Corrections will be shared when the HarvestDay service starts.' : 'Sharing is off.'); };
   $('#sheet').querySelectorAll('[data-pick]').forEach((b) => b.onclick = () => { state.activeId = b.dataset.pick; persist(); closeSheet(); ctx.est = null; ctx.chat = []; refresh(); });
+}
+
+function learnBlock() {
+  const recs = state.siteRecords || [];
+  const n = recs.length;
+  return `<div class="learn small">
+    <p class="muted">${n ? `${n === 1 ? 'One season' : `${n} seasons`} with silking or later logged ${n === 1 ? 'has' : 'have'} taught ${APP_NAME} how warm your fields run compared with the weather data. New seasons nearby start from this, so the range is narrower.` : `When you log silking or later, ${APP_NAME} learns how warm your field runs compared with the weather data, and new seasons nearby start from it.`}</p>
+    <label class="toggle"><input type="checkbox" id="share-site" ${state.shareSite ? 'checked' : ''}> Share these corrections with farmers nearby</label>
+    <p class="muted">Only the rounded location and the correction are shared, never names, notes or photos. Sharing starts when the HarvestDay service is live.${state.shareSite && Learn.shareQueue(recs).length ? ` ${Learn.shareQueue(recs).length} waiting to send.` : ''}</p>
+  </div>`;
 }
 
 function openAbout() {
@@ -482,7 +504,7 @@ function openAbout() {
   <p>How much warmth your variety needs is not known in advance, so it starts from typical values for its maturity class, or all classes if you're not sure. Each record you log, such as emergence, leaf counts or silking, checks that guess against what your crop is doing, and the range narrows.</p>
   <p>The "likely" range holds 8 in 10 outcomes. The "almost certainly" range is set so that in tests it held the true date 98 times in 100. It is wider, and it narrows most when you log silking and the kernel milk line.</p>
   <p>Weather after today is uncertain. ${APP_NAME} uses the 16-day forecast, trusting it less after the first week, then runs the rest of the season with each of the last ${ctx.est?.nYears || 10} years' weather. Dry soil delays silking and speeds up grain fill, and frost ends it. The range covers 8 in 10 of those outcomes.</p>
-  <p class="small muted">Data: Open-Meteo forecast and historical reanalysis (ERA5), NASA POWER as a backup, ISRIC SoilGrids for soil texture. Starting values for each maturity class are fitted to public maize variety trials from Ethiopia and Nigeria. Everything you log stays on this phone.</p>
+  <p class="small muted">Data: Open-Meteo forecast and historical reanalysis (ERA5), NASA POWER as a backup, ISRIC SoilGrids for soil texture. Starting values for each maturity class are fitted to public maize variety trials from Ethiopia and Nigeria. Everything you log stays on this phone unless you turn on sharing of warmth corrections in Your fields.</p>
   ${creditsBlock()}
   <button class="btn" data-close>Close</button>`);
 }

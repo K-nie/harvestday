@@ -51,7 +51,7 @@ Developed by Benjamin Narh-Madey. © 2026 Benjamin Narh-Madey. All rights reserv
 | Thermal time | Hourly temperatures from each day's max and min, scored on the APSIM maize curve (0 below 8 °C, rising to 34 °C, 0 at 44 °C) | `js/engine.js` `ttDay` |
 | Prior | Heat need by maturity class (early 1560, medium 1740, late 1860, very late 1980 TT; a mixture by altitude zone when unknown). Highland hybrids are medium in heat units | `CLASSES`, `unknownMix` |
 | Phases | Sowing to emergence (or the logged emergence date), emergence to silking, grain fill; drought delays silking and shortens grain fill, frost ends it, long days delay flowering | `estimate` |
-| Site offset | Gridded weather minus field temperature in °C, centred on a lapse-rate correction when the field's height is known | `siteOffsetPrior` |
+| Site offset | Gridded weather minus field temperature in °C, centred on a lapse-rate correction when the field's height is known, and on what earlier seasons within 40 km showed | `siteOffsetPrior`, `poolSiteBias`, `js/learn.js` |
 | Future weather | Observed → 16-day forecast (blended towards climate after day 7) → each of the last 10 years for the same dates | `buildScenarios` |
 | Updating | 2,000 Monte Carlo samples (8,000 when records fit badly), weighted in log space with heavy-tailed likelihoods; two-rate leaf model; records checked first | `estimate`, `validateLogs` |
 | Harvest window | Per-sample dry-down from ~32 % to 20 % moisture at a rate set by evaporative demand; best 3-day dry stretch | `harvestWindow` |
@@ -82,6 +82,7 @@ js/engine.js                 estimation engine (pure functions)
 js/data.js                   API calls and offline cache
 js/simulate.js               simulated weather fallback
 js/store.js                  fields and logs on the device
+js/learn.js                  learns each field's warmth correction; opt-in sharing queue
 sw.js, manifest.webmanifest  offline install
 test/                        engine tests (node --test test/engine.test.mjs), UI smoke test (Playwright)
 ```

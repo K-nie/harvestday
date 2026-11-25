@@ -158,3 +158,33 @@ test('a near-certain range sits outside the likely range and narrows with a milk
   console.log('98% width after silking', silk.mat98.hi - silk.mat98.lo, 'after milk line', milk.mat98.hi - milk.mat98.lo);
   assert.ok(milk.mat98.hi - milk.mat98.lo < 0.6 * (silk.mat98.hi - silk.mat98.lo));
 });
+
+test('a season with silking teaches the site offset, and the next season nearby starts from it', async () => {
+  const Learn = await import('../js/learn.js');
+  const daily = steady({ fcstAfter: '2026-11-25' });
+  // silking much later than a medium hybrid would manage in this weather: the field runs cooler than the grid
+  const field = { id: 'a', lat: 7.5, lon: -1.2, sowing: '2025-03-01', cls: 'medium', logs: [{ type: 'silk', date: '2025-06-05' }] };
+  const run = { logs: field.logs, daily, today: '2025-09-30', awc: 140, gridElev: null, basis: 'era5' };
+  const recs = Learn.learnSeason(field, [], run);
+  assert.equal(recs.length, 1);
+  assert.ok(recs[0].residual > 0, `residual ${recs[0].residual}`);
+  assert.equal(recs[0].shared, false);
+  // the same season never informs itself
+  assert.equal(Learn.siteBiasFor(field, recs), null);
+  const next = { id: 'a', lat: 7.5, lon: -1.2, sowing: '2026-03-01', cls: 'medium', logs: [] };
+  const sb = Learn.siteBiasFor(next, recs);
+  assert.ok(sb && sb.n === 1 && sb.residual > 0 && sb.sd <= E.OFFSET_SD);
+  // one silking date cannot tell a cool site from a slow variety; several seasons can
+  const three = [recs[0], { ...recs[0], key: 'x' }, { ...recs[0], key: 'y' }];
+  assert.ok(Learn.siteBiasFor(next, three).sd < 0.8 * E.OFFSET_SD);
+  const near = Learn.siteBiasFor({ ...next, id: 'b', lat: 7.6 }, recs);
+  assert.ok(near && near.residual > 0);
+  const far = { ...next, id: 'c', lat: 9.5 };
+  assert.equal(Learn.siteBiasFor(far, recs), null);
+  // the shared record holds only the rounded place and the correction
+  const q = Learn.shareQueue(recs)[0];
+  assert.deepEqual(Object.keys(q).sort(), ['elev', 'elevKnown', 'gridElev', 'lat', 'lon', 'residual', 'sd', 'season']);
+  assert.equal(q.season, '2025-03');
+  // no flowering record, no learning
+  assert.equal(Learn.learnSeason({ ...field, logs: [] }, recs, { ...run, logs: [] }).length, 0);
+});

@@ -21,7 +21,12 @@
 export const HEAT_T = 35;   // °C, heat stress threshold at flowering
 export const FROST_T = 0;   // °C screen minimum that ends grain fill
 export const SEASON_DAYS = 330;
-export const HIGH_ALT = 2300; // m, above this grain fill is not well modelled yet
+export const HIGH_ALT = 2300; // m, above this the cold-stop rule is not yet fitted
+// Cold stop: grain fill ends (an early black layer) when the 7-day mean field
+// temperature falls below COLD_STOP_T after COLD_STOP_FRAC of grain fill. This is
+// what the trials at Holleta (2,369 m) suggest: black layer after about half the
+// usual grain fill as the season turned cold. Provisional; fit on highland trials.
+export const COLD_STOP_T = 11, COLD_STOP_FRAC = 0.4, COLD_STOP_DAYS = 7;
 
 // Thermal time response (APSIM maize): 0 below 8 °C, +1 per °C to 34 °C, then
 // falling to 0 at 44 °C. Evaluated on 24 hourly temperatures from a sine curve.
@@ -73,6 +78,7 @@ export const MODEL = {
   leaves: true,             // use leaf counts at all
   stress: true,             // drought delays silking and shortens grain fill
   frost: true,              // frost ends grain fill
+  coldStop: true,           // a cold spell late in grain fill ends it
   photoperiod: true,        // long days delay flowering
   forecastBlend: true,      // forecast beyond a week is blended towards climate
   elevation: true,          // use the field's height against the weather grid
@@ -87,7 +93,7 @@ export const MILK_FRAC = 0.8, MILK_FRAC_SD = 0.04;
 // middle date so that it holds the true date 98% of the time. Factors by what has been
 // logged, from the synthetic back-test (scripts/backtest.mjs with COVERAGE=1).
 // Provisional: refit on trial data and, later, on farmers' own records.
-export const RANGE98_SCALE = { none: 1.25, emergence: 1.1, leaves: 1.15, flowering: 1.05, milkline: 0.9, maturity: 0 };
+export const RANGE98_SCALE = { none: 1.5, emergence: 1.15, leaves: 1.2, flowering: 1.1, milkline: 0.9, maturity: 0 };
 const T_DF = 4;
 
 // Unknown variety mix by altitude zone. Very late types have no trial support.
@@ -359,18 +365,63 @@ export function estimate({ field, logs = [], daily, today, n = 2000, seed = 7, a
   return out;
 }
 
+// Site offset prior. field.siteBias = { residual, sd } is what is left after the
+// lapse-rate correction, learnt from this field's past seasons or from nearby fields
+// (see poolSiteBias); it replaces the generic spread.
 export function siteOffsetPrior(field, gridElev, basis) {
-  let mean = 0, sd = OFFSET_SD;
+  let mean = 0, sd = OFFSET_SD, lapse = 0;
   const fe = field.elev != null && field.elev !== '' ? +field.elev : null;
   if (MODEL.elevation && fe != null && isFinite(fe) && gridElev != null && isFinite(gridElev)) {
     // the field is cooler than the grid point when it is higher: weather minus field > 0
     const gap = fe - gridElev;
-    mean = LAPSE * gap;
+    lapse = mean = LAPSE * gap;
     sd = Math.hypot(sd, LAPSE_SD_SHARE * LAPSE * gap);
   }
+  const sb = field.siteBias;
+  if (sb && isFinite(sb.residual) && isFinite(sb.sd) && sb.sd > 0) {
+    mean = lapse + +sb.residual;
+    // the learnt value stands in for the generic spread; a lapse correction still adds
+    // its own, and a field of unknown height may sit above or below its neighbours
+    const elevKnown = MODEL.elevation && fe != null && isFinite(fe) && gridElev != null && isFinite(gridElev);
+    sd = Math.hypot(+sb.sd, lapse ? LAPSE_SD_SHARE * lapse : 0, elevKnown ? 0 : LAPSE * GAP_SD_UNKNOWN);
+  }
   if (basis === 'power') sd = Math.hypot(sd, POWER_EXTRA_SD);
-  if (field.siteBias && isFinite(field.siteBias.mean)) { mean = +field.siteBias.mean; sd = +field.siteBias.sd || sd; }
-  return { mean, sd };
+  return { mean, sd, lapse, elevKnown: MODEL.elevation && fe != null && isFinite(fe) && gridElev != null && isFinite(gridElev) };
+}
+
+// Site offsets learnt from records nearby. records: [{ lat, lon, residual, sd }],
+// residual = learnt offset minus that field's lapse correction. Nearby fields share
+// most of the weather grid's error; NEIGHBOUR_SD is what differs between two fields
+// in the same place, and it grows with distance (NEIGHBOUR_KM).
+export const NEIGHBOUR_SD = 0.5, NEIGHBOUR_KM = 20, NEIGHBOUR_MAX_KM = 40;
+export const GAP_SD_UNKNOWN = 100; // m, typical height difference when a field's height is not known
+export function poolSiteBias(records, { lat, lon }) {
+  if (!records?.length || !isFinite(lat) || !isFinite(lon)) return null;
+  let sw = 0, swx = 0, n = 0;
+  for (const r of records) {
+    const km = distanceKm(lat, lon, r.lat, r.lon);
+    if (!(km <= NEIGHBOUR_MAX_KM) || !isFinite(r.residual) || !(r.sd > 0)) continue;
+    // an unknown height matters only off the spot: the same field's own seasons share its height gap
+    const v = r.sd ** 2 + NEIGHBOUR_SD ** 2 * (1 + km / NEIGHBOUR_KM) + (r.elevKnown === false ? (LAPSE * GAP_SD_UNKNOWN) ** 2 * Math.min(1, km / 2) : 0);
+    sw += 1 / v; swx += r.residual / v; n++;
+  }
+  if (!n) return null;
+  const sd = Math.sqrt(1 / sw);
+  // never more certain than two fields side by side, never wider than knowing nothing
+  return { residual: swx / sw, sd: Math.min(OFFSET_SD, Math.max(0.35, sd)), n };
+}
+export function distanceKm(a1, o1, a2, o2) {
+  const R = 6371, rad = Math.PI / 180;
+  const dA = (a2 - a1) * rad, dO = (o2 - o1) * rad;
+  const h = Math.sin(dA / 2) ** 2 + Math.cos(a1 * rad) * Math.cos(a2 * rad) * Math.sin(dO / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+// What this season taught about the site, once flowering or later is logged:
+// the offset's posterior, minus the lapse correction, ready to store or share.
+export function learnedSiteBias(est) {
+  if (!est?.offset?.informative) return null;
+  return { residual: +(est.offset.mean - est.offset.prior.lapse).toFixed(2), sd: +Math.max(0.2, est.offset.sd).toFixed(2), elevKnown: !!est.offset.prior.elevKnown };
 }
 
 function runEstimate({ field, logs, daily, today, n, seed, awc, gridElev, basis, years }) {
@@ -417,6 +468,18 @@ function runEstimate({ field, logs, daily, today, n, seed, awc, gridElev, basis,
     photoTT = PHOTO_P2 * Math.max(0, dl - PHOTO_BASE_H) * PHOTO_TT_PER_DAY;
   }
 
+  // prefix sums of daily mean temperature per scenario, for the cold-stop rule
+  const coldCache = new Map();
+  const coldOf = (k) => {
+    let p = coldCache.get(k);
+    if (!p) {
+      const d = scenarios[k].days;
+      p = new Float64Array(d.length + 1);
+      for (let i = 0; i < d.length; i++) p[i + 1] = p[i] + (d[i].tmax + d[i].tmin) / 2;
+      coldCache.set(k, p);
+    }
+    return p;
+  };
   // per-scenario stress series, filled after a first pass
   const stressOf = new Map();
   const S = [];
@@ -431,7 +494,7 @@ function runEstimate({ field, logs, daily, today, n, seed, awc, gridElev, basis,
       cls,
       dT, oi: offIndex(-dT), // field temperature = weather - dT
       pre: preMean + PRE_SD_SHARE * c.ttSd * z + photoTT,
-      gf: gfMean + Math.hypot(GF_CV * gfMean, GF_MODEL_SD, highAlt ? 0.25 * gfMean : 0) * normal(r) + 0.3 * c.ttSd * z,
+      gf: gfMean + Math.hypot(GF_CV * gfMean, GF_MODEL_SD, highAlt ? 0.1 * gfMean : 0) * normal(r) + 0.3 * c.ttSd * z,
       phy: 1 + PHYLLO_SD * normal(r),
       milk: MILK_FRAC + MILK_FRAC_SD * normal(r),
       ttEm: Math.max(40, EM_TT + EM_SD * normal(r)),
@@ -483,8 +546,13 @@ function runEstimate({ field, logs, daily, today, n, seed, awc, gridElev, basis,
       const gcum = st ? st.gcum(oi) : cum;
       matDay = dayAt(gcum, gcum[s.silkDay] + s.gf);
       const end = matDay ?? SEASON_DAYS;
-      for (let i = s.silkDay + Math.round(0.25 * (end - s.silkDay)); MODEL.frost && i < end; i++) {
-        if (sc.days[i] && sc.days[i].tmin - s.dT <= FROST_T) { matDay = i + 1; s.frost = true; break; }
+      const g0 = gcum[s.silkDay];
+      const mt = coldOf(s.sc);
+      for (let i = s.silkDay + 1; (MODEL.frost || MODEL.coldStop) && i < end; i++) {
+        const frac = (gcum[i] - g0) / s.gf;
+        if (MODEL.frost && frac >= 0.25 && sc.days[i] && sc.days[i].tmin - s.dT <= FROST_T) { matDay = i + 1; s.frost = true; break; }
+        if (MODEL.coldStop && frac >= COLD_STOP_FRAC && i >= COLD_STOP_DAYS &&
+            (mt[i + 1] - mt[i + 1 - COLD_STOP_DAYS]) / COLD_STOP_DAYS - s.dT < COLD_STOP_T) { matDay = i + 1; s.frost = true; s.cold = true; break; }
       }
     }
     if (milkLog && s.silkDay != null) {
@@ -557,10 +625,10 @@ function runEstimate({ field, logs, daily, today, n, seed, awc, gridElev, basis,
   let level = width <= 10 ? 2 : width <= 20 ? 1 : 0;
   if (ess < 200) warnings.push({ code: 'low-ess', msg: 'Your records do not fit together well. Check the dates, as the range may be off.' });
   if (censored > 0.1) warnings.push({ code: 'long-season', msg: `In ${Math.round(censored * 100)}% of outcomes the crop had not matured ${SEASON_DAYS} days after sowing.` });
-  if (highAlt) warnings.push({ code: 'high-alt', msg: `Above ${HIGH_ALT.toLocaleString('en')} m the end of grain fill is hard to predict, so the range is wider.` });
+  if (highAlt) warnings.push({ code: 'high-alt', msg: `Above ${HIGH_ALT.toLocaleString('en')} m cold can end grain fill early. That part of the model is not yet checked against trials here, so the range is wider.` });
   if (basis === 'power') warnings.push({ code: 'fallback', msg: 'Weather history came from the backup source, so the range is wider.' });
   if (field.cls === 'verylate') warnings.push({ code: 'verylate', msg: 'Very late varieties have no trial data yet. Log flowering to correct the estimate.' });
-  if (frostShare > 0.2) warnings.push({ code: 'frost', msg: `Frost may end grain fill early in ${Math.round(frostShare * 100)}% of outcomes.` });
+  if (frostShare > 0.2) warnings.push({ code: 'frost', msg: `Frost or cold may end grain fill early in ${Math.round(frostShare * 100)}% of outcomes, which brings maturity forward and lowers yield.` });
   for (const i of checked.issues) warnings.push({ code: 'log', msg: `The ${i.log.type} record of ${i.log.date} ${i.msg}.`, drop: i.drop });
   if (!matLog && warnings.some((w) => ['low-ess', 'long-season', 'high-alt', 'fallback'].includes(w.code))) level = Math.max(0, level - 1);
   const confidence = matLog ? 'High' : ['Low', 'Medium', 'High'][level];
@@ -581,7 +649,11 @@ function runEstimate({ field, logs, daily, today, n, seed, awc, gridElev, basis,
   return {
     sowing: sow, today, todayIdx, lastKnown, lastObs, scenarios, known, samples: valid, ess,
     mat, matQ, silk, width, confidence, confScore, clsPost, stage, warnings, censored, frostShare,
-    offset: { mean: wquantile(valid, 'dT', 0.5), prior }, lat, elev, awc,
+    offset: (() => {
+      const m = valid.reduce((a, s) => a + s.w * s.dT, 0);
+      const sd = Math.sqrt(valid.reduce((a, s) => a + s.w * (s.dT - m) ** 2, 0));
+      return { mean: m, sd, prior, informative: !!(silkLog || tasselLog || matLog || milkLog) };
+    })(), lat, elev, awc,
     matLater: mat.p90 >= SEASON_DAYS,
     matDates: dates(mat), silkDates: dates(silk),
     mat98, mat98Dates: { from: addDays(sow, mat98.lo), to: addDays(sow, mat98.hi) }, mat98Later: mat98.hi >= SEASON_DAYS,

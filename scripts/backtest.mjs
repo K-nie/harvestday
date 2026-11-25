@@ -99,10 +99,36 @@ function caseOne(k) {
   const truth = trueCrop(field, sow, cls, dry);
   if (truth.matDay == null) return null;
   const knowCls = r() < 0.5;
-  const fieldIn = { sowing: sow, cls: knowCls ? cls : 'unknown', lat: site.lat, elev: r() < 0.6 ? Math.round(site.elev + gap) : null };
+  const fieldIn = { sowing: sow, cls: knowCls ? cls : 'unknown', lat: site.lat, elev: r() < 0.8 ? Math.round(site.elev + gap) : null }; // the app fills height from GPS
   const nb = nrm(), wb = nrm();
-  if (LEVERS.has('neighbour')) fieldIn.siteBias = { mean: offset + 0.35 * nb, sd: 0.4 };
-  else if (LEVERS.has('weather')) fieldIn.siteBias = { mean: offset + 0.6 * wb, sd: 0.65 };
+  const lapseUsed = fieldIn.elev != null ? 0.0065 * (fieldIn.elev - site.elev) : 0;
+  if (LEVERS.has('neighbour')) {
+    const recs = [];
+    for (let nbI = 0; nbI < +(process.env.NEIGHBOURS || 1); nbI++) {
+    // a neighbour's field last season, logged through to black layer and run through
+    // the engine; what it learnt is pooled for this field, as the app does
+    const gap2 = 200 * nrm(), off2 = 0.0065 * gap2 + unexplained + 0.3 * (nbI ? nrm() : nb);
+    const sow2 = E.addDays(sow, -365 * (1 + (nbI % 2)) + 10 * nbI), field2 = {};
+    for (let i = -5; i < 420; i++) { const d = E.addDays(sow2, i), g = grid[d]; field2[d] = { ...g, tmax: g.tmax - off2, tmin: g.tmin - off2 }; }
+    const t2 = trueCrop(field2, sow2, CLS[Math.floor(r() * 3)], false);
+    const f2 = { sowing: sow2, cls: 'unknown', lat: site.lat, lon: 0, elev: r() < 0.8 ? Math.round(site.elev + gap2) : null };
+    if (t2.matDay != null) {
+      const today2 = E.addDays(sow2, t2.matDay + 5);
+      const d2 = {};
+      for (const [d, w] of Object.entries(grid)) if (d <= today2 && d >= E.addDays(sow2, -12 * 365)) d2[d] = w;
+      const logs2 = [{ type: 'emergence', date: E.addDays(sow2, t2.emDay + Math.round(1.5 * nrm())) },
+        { type: 'silk', date: E.addDays(sow2, t2.silkDay + Math.round(2.5 * nrm())) },
+        { type: 'maturity', date: E.addDays(sow2, t2.matDay + Math.round(3 * nrm())) }];
+      try {
+        const est2 = NEW.estimate({ field: f2, logs: logs2, daily: d2, today: today2, gridElev: site.elev });
+        const learnt = NEW.learnedSiteBias(est2);
+        if (learnt) recs.push({ lat: site.lat, lon: 0.05 * (nbI + 1), ...learnt });
+      } catch { /* neighbour season unusable */ }
+    }
+    }
+    const pooled = NEW.poolSiteBias(recs, { lat: site.lat, lon: 0 });
+    if (pooled) fieldIn.siteBias = pooled;
+  } else if (LEVERS.has('weather')) fieldIn.siteBias = { residual: offset - lapseUsed + 0.6 * wb, sd: 0.65 };
   const cam = LEVERS.has('camera');
   // farmer logs, with noise and the odd mistake
   const jitter = (d, sd) => { const e = Math.round(sd * nrm()), m = r() < 0.05 ? (r() < 0.5 ? -10 : 10) : 0; return d + (cam ? Math.round(0.4 * e) : e + m); };

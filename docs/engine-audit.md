@@ -98,3 +98,39 @@ Station-corrected weather with a better forecast and 20 years of history added l
 on top of neighbour learning in this test. `RANGE98_SCALE` must be refitted on real
 records: the tails of real errors (pests, wrong variety, misread stages) are what
 decide a 98% range, and synthetic data cannot show them.
+
+## Highland cold stop and learning from nearby seasons
+
+**Cold stop.** In cool highlands grain fill often ends before black layer because it
+is too cold for the kernels to keep filling. Once 40% of grain fill is done, a week
+with a mean temperature under 11 °C ends it (`COLD_STOP_T`, `COLD_STOP_FRAC`,
+`COLD_STOP_DAYS`). These are first guesses and are to be fitted at Holleta and Ambo in
+the TAMASA refit. The extra highland grain-fill spread is now 10% of grain fill.
+
+**Learning the site.** Once a season has tasselling, silking, milk line or black layer
+logged, the app stores what it learnt about the field's warmth: the site offset after
+the height correction (`learnedSiteBias`), with its uncertainty. That estimate is run
+without neighbour records, so nothing is counted twice. New seasons on the same field
+and fields within 40 km start from these records, pooled by precision with extra
+spread for distance and for a field height that is not known (`poolSiteBias`,
+`js/learn.js`). A single season cannot tell a cool site from a slow variety, so one
+record narrows little; several do. Sharing with other farmers is off by default; when
+it is on, only the rounded location and the correction wait in a queue for the
+HarvestDay service.
+
+**98% range re-tuned** (`RANGE98_SCALE`: none 1.5, emergence 1.15, leaf count 1.2,
+silking 1.1, milk line 0.9). Checked on 300 fresh seasons (`SEED_OFFSET=90000`):
+
+| What has been logged | No neighbours: hit, width | 4 neighbour seasons: hit, width | Neighbours and camera |
+|---|---|---|---|
+| Nothing (just sown) | 98%, 132 d | 97%, 114 d | 97%, 114 d |
+| Emergence | 99%, 102 d | 98%, 88 d | 99%, 87 d |
+| Leaf count | 99%, 99 d | 98%, 86 d | 99%, 86 d |
+| Silking | 98%, 67 d | 98%, 61 d | 99%, 56 d |
+| Half milk line | 99%, 22 d | 98%, 22 d | 99%, 20 d |
+| Silking, lowland | 98%, 38 d | 98%, 36 d | 99%, 34 d |
+| Silking, highland | 98%, 99 d | 98%, 88 d | 98%, 79 d |
+
+At sowing the tail is heavy: going from 96-97% to 98% widened the range by about two
+weeks. Learning from neighbours takes 10-15% off the width at every stage before the
+milk line. These are synthetic results; real records will set the final factors.
