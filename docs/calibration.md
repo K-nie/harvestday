@@ -1,5 +1,7 @@
 # Model calibration
 
+> Since the engine audit the engine counts heat hour by hour on the APSIM curve. The values here are on the old daily method; the engine multiplies them by 1.2 until they are refitted. See [engine-audit.md](engine-audit.md).
+
 The engine's starting values were fitted to public maize trials, using the same
 weather the app uses: Open-Meteo historical daily temperatures (ERA5), with growing
 degree days at base 10 °C, capped at 30 °C.

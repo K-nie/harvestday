@@ -69,14 +69,20 @@ async function fetchPower(lat, lon, start, end) {
 }
 
 async function fetchSoil(lat, lon) {
-  const u = `${SOILGRIDS}?lon=${lon}&lat=${lat}&property=clay&property=sand&property=soc&depth=0-5cm&depth=5-15cm&depth=15-30cm&depth=30-60cm&value=mean`;
+  const u = `${SOILGRIDS}?lon=${lon}&lat=${lat}&property=clay&property=sand&property=soc&depth=0-5cm&depth=5-15cm&depth=15-30cm&depth=30-60cm&depth=60-100cm&value=mean`;
   const j = await getJSON(u, 30000);
+  // average over the root zone, weighting each layer by its thickness
+  const thick = (label) => { const m = /(\d+)-(\d+)cm/.exec(label || ''); return m ? +m[2] - +m[1] : 1; };
   const avg = (name) => {
     const layer = j.properties.layers.find((l) => l.name === name);
     if (!layer) return null;
-    const vals = layer.depths.map((d) => d.values.mean).filter((v) => v != null);
-    if (!vals.length) return null;
-    return vals.reduce((a, b) => a + b, 0) / vals.length / layer.unit_measure.d_factor;
+    let sum = 0, w = 0;
+    for (const d of layer.depths) {
+      if (d.values.mean == null) continue;
+      const t = thick(d.label || d.range?.label || '');
+      sum += d.values.mean * t; w += t;
+    }
+    return w ? sum / w / layer.unit_measure.d_factor : null;
   };
   const clay = avg('clay'), sand = avg('sand'), soc = avg('soc'); // %, %, g/kg
   if (clay == null || sand == null) throw new Error('No soil data at this point');
@@ -106,19 +112,20 @@ export async function loadWeather(field, { force = false, allowSimulated = true 
     const today = fc.today;
     const histEnd = addDays(today, -7);
     const earliest = field.sowing < today ? field.sowing : today;
+    // 11 past years, plus room for a season of up to 330 days
     const histStart = `${+earliest.slice(0, 4) - 11}${earliest.slice(4)}`;
-    let hist;
+    let hist, basis = 'era5';
     try { hist = await fetchArchive(lat, lon, histStart, histEnd); sources.push('Open-Meteo historical (ERA5)'); }
     catch (e) {
       warnings.push(`Open-Meteo history failed (${e.message}); using NASA POWER.`);
-      hist = await fetchPower(lat, lon, histStart, histEnd); sources.push('NASA POWER');
+      hist = await fetchPower(lat, lon, histStart, histEnd); sources.push('NASA POWER'); basis = 'power';
     }
     sources.push('Open-Meteo forecast');
     const daily = { ...hist, ...fc.days };
     let soil;
     try { soil = await fetchSoil(lat, lon); sources.push('ISRIC SoilGrids'); }
     catch (e) { soil = { awc: 140, src: 'default loam' }; warnings.push(`Soil data unavailable (${e.message}); assuming a loam soil.`); }
-    const out = { daily, soil, today, elevation: fc.elevation, sources, warnings, fetchedAt: Date.now(), simulated: false };
+    const out = { daily, soil, today, elevation: fc.elevation, basis, sources, warnings, fetchedAt: Date.now(), simulated: false };
     cacheSet(key, out);
     return { ...out, offline: false };
   } catch (e) {

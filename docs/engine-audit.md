@@ -1,0 +1,69 @@
+# Engine audit fixes
+
+This change works through the findings of the engine audit (November 2026). Each
+row says what changed and what the synthetic back-test showed.
+
+## What changed
+
+| # | Finding | Change |
+|---|---|---|
+| 1 | Late emergence was read as a cold site | Emergence sets the crop clock only. All logs use heavy-tailed (Student t) likelihoods, weighted in log space |
+| 2 | Highland hybrids filed as very late | H614D and H6213 are medium in heat units. Very late is flagged as having no trial support and is 5% of the unknown mix |
+| 3 | One leaf rate all season | Collars every 56 TT to the 10th, then every 34 TT. Count error grows with the count. Leaf rate varies by variety (±12%), apart from the site offset |
+| 4 | Site bias as a % of degree-days | Site offset in °C (SD 1 °C), centred on a lapse-rate correction when the field's height is known (new optional field, filled from GPS). `field.siteBias` lets a server pass a bias learnt from nearby fields |
+| 5 | Season cut at 260 days | 330 days. Samples that have not matured count as "later" and the app says "or later" |
+| 6 | Daily 10/30 °C clipping | Hourly curve (APSIM maize: 8 / 34 / 44 °C). Class values converted by 1.2 from the old method, pending a refit |
+| 7 | Cold-ended grain fill | Grain fill is its own phase. Frost (screen minimum at or below 0 °C) ends it. Above 2,300 m the grain-fill spread is wider and a warning shows |
+| 8 | Flowering definition | Open: needs a check of the TAMASA records (anthesis or silking) in the refit |
+| 9 | Stress did not change the date | The water balance per weather year delays silking (up to 84 TT at full stress) and speeds up grain fill (up to 50%) |
+| 10 | Weights collapsed silently | Log-space weights; 8,000 samples when the effective sample size is under 200; a warning when it stays low; confidence drops a level with any warning |
+| 11 | Reanalysis rainfall | Rain under 1 mm is ignored in the water balance. CHIRPS still needs the server |
+| 12 | NASA POWER fallback | The data layer marks the basis; the site offset widens by 0.7 °C and a warning shows |
+| 13 | Forecast treated as certain | After day 7 the forecast is blended towards each past year, to 30% weight by day 16. Heat alerts still use the raw forecast |
+| 14 | Stale weather offline | The phone's date is used, not the fetch date. Logs past the last weather day are held back with a note |
+| 15 | Dry-down used one year | Dry-down runs per sample on its own weather year, at a rate set by reference evapotranspiration, slower on rain days |
+| 16 | One unknown-variety mix everywhere | Mix by altitude zone (below 1,000 m, 1,000-1,800 m, above) |
+| 17 | No photoperiod | CERES-type delay of 0.3 days per hour of day length (with twilight) above 12.5 h |
+| 18 | Smaller items | Grain-fill stage cut-offs at 18/32/44/62%; SoilGrids to 100 cm weighted by layer thickness; ET₀ fallback uses real extraterrestrial radiation; sowing advice draws variety and site spread and drops the late-class bonus; a logged black layer is the date shown; records are checked on entry (before sowing, in the future, out of order, impossible counts) |
+
+## Back-test
+
+`node scripts/backtest.mjs <old-engine.js> 300` builds 300 synthetic seasons across five
+climates (hot lowland to cool highland), with height gaps between field and weather
+grid, unexplained site bias, dry planting in 30% of cases, a 16-day forecast with
+growing error and farmer logs with noise and the odd 10-day mistake. Each is scored at
+four points: just after sowing, after emergence, after a leaf count and after silking.
+
+| | Before (main) | After |
+|---|---|---|
+| Mean error of the middle date | 25.5 days | 15.7 days |
+| Median error | 20 days | 10 days |
+| Bias (positive = predicted late) | +15.8 days | +4.3 days |
+| 80% range holds the true date | 35% | 76% |
+| After silking: mean error, hit rate | 23.2 days, 15% | 9.8 days, 79% |
+| Dry planting: mean error, hit rate | 34.8 days, 12% | 13.4 days, 80% |
+
+Each fix switched off on its own (`ABLATE=...`), all 1,200 scored points:
+
+| Switched off | Mean error | 80% hit rate |
+|---|---|---|
+| Nothing (all fixes on) | 15.7 d | 76% |
+| Field height against the grid | 17.5 d | 71% |
+| Drought effects on the date | 20.9 d | 58% |
+| Leaf counts | 15.9 d | 77% |
+| Two-rate leaf model | 15.7 d | 76% |
+| Emergence weight removed (now covered by the heavy-tailed likelihood too) | 15.7 d | 75% |
+| Frost, day length, forecast blending | no change (no frost and little day-length change in these climates) | |
+
+Read these with care. The synthetic "true" crop has its own temperature curve, leaf
+rate, drought response and dry-planting rule, but it was written by the same person as
+the engine and shares its general structure. In particular it includes a drought
+effect, so the drought result shows the engine can follow one, not how large the real
+effect is. Leaf counts barely help here because the true leaf rate differs from the
+engine's; that needs real leaf-count data. The real test is the TAMASA refit.
+
+## Still to do
+
+- Refit the class values, grain fill, leaf rate and stress factors on the TAMASA
+  records with the new engine, and check finding 8 there.
+- CHIRPS rainfall and a site bias learnt from nearby farmers both need the server.

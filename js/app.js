@@ -44,10 +44,11 @@ async function refresh({ force = false } = {}) {
 function compute() {
   const f = active();
   if (!f || !ctx.wx) return;
-  const today = ctx.wx.today || localToday();
+  // the phone's date, not the date the weather was fetched: an old offline cache must not freeze the season
+  const today = localToday();
   const logs = f.logs.filter((l) => ['emergence', 'leaves', 'tassel', 'silk', 'maturity'].includes(l.type));
   try {
-    ctx.est = E.estimate({ field: f, logs, daily: ctx.wx.daily, today });
+    ctx.est = E.estimate({ field: f, logs, daily: ctx.wx.daily, today, awc: ctx.wx.soil?.awc ?? 140, gridElev: ctx.wx.elevation ?? null, basis: ctx.wx.basis || 'era5' });
     ctx.risk = E.floweringRisk(ctx.est, { awc: ctx.wx.soil?.awc });
     ctx.harvest = E.harvestWindow(ctx.est);
     ctx.error = null;
@@ -55,7 +56,7 @@ function compute() {
   ctx.advice = null;
 }
 function advice() {
-  if (!ctx.advice && ctx.wx) ctx.advice = E.plantingAdvice({ daily: ctx.wx.daily, fromIso: ctx.wx.today || localToday(), awc: ctx.wx.soil?.awc });
+  if (!ctx.advice && ctx.wx) ctx.advice = E.plantingAdvice({ daily: ctx.wx.daily, fromIso: localToday(), awc: ctx.wx.soil?.awc, lat: +active()?.lat });
   return ctx.advice;
 }
 
@@ -189,7 +190,7 @@ function rainChart(h) {
 }
 
 function forecastTemps(est, risk) {
-  const days = est.scenarios[0].days, out = [];
+  const days = est.known, out = [];
   for (let i = Math.max(0, est.todayIdx + 1); i <= est.lastKnown && out.length < 10; i++) {
     const d = days[i]; if (!d || d.src !== 'fcst') continue;
     const iso = E.addDays(est.sowing, i);
@@ -228,7 +229,7 @@ function viewHome(f) {
     <div>
       <div class="hero-label">Ready around</div>
       <div class="big">${d}<small>${mon}</small></div>
-      <p class="hero-range">Likely <b>${fmtRange(est.matDates.p10, est.matDates.p90)}</b></p>
+      <p class="hero-range">Likely <b>${fmtRange(est.matDates.p10, est.matDates.p90)}${est.matLater ? ' or later' : ''}</b></p>
     </div>
     <div class="glass stage-tile">
       <div style="display:flex;justify-content:space-between;align-items:end">${plantSVG(est.stage)}<span class="code">${esc(est.stage.code)}</span></div>
@@ -248,6 +249,7 @@ function viewHome(f) {
       ${ruler(est, harvest)}
       <div class="conf"><span>Confidence</span><span class="conf-track"><i style="width:${Math.round(est.confScore * 100)}%"></i></span><span style="color:var(--ink)">${est.confidence}</span></div>
       <p class="why">${esc(est.reason)}</p>
+      ${est.warnings.filter((w) => w.code !== 'log').map((w) => `<p class="why small" role="note">${esc(w.msg)}</p>`).join('')}
     </section>
 
     ${alertPanel(risk, est)}
@@ -297,7 +299,7 @@ function alertPanel(risk, est) {
 // ---------- Log ----------
 const HELP = {
   emergence: 'The day most seedlings broke through the soil.',
-  leaves: 'Count the leaves with a visible collar, where the leaf meets the stem, on 5 plants. Enter the average.',
+  leaves: 'Count the leaves with a visible collar, where the leaf meets the stem, on 5 plants. Include the dead lower leaves (look for their scars). Enter the average.',
   tassel: 'The day you first see tassels on most plants.',
   silk: 'The day silks show on about half the plants. This record narrows the range the most.',
   maturity: 'Break a cob. Kernels at the base show a dark line (the black layer) when the grain is fully formed.',
@@ -405,6 +407,7 @@ function openFieldForm(existing) {
       <label class="field" for="ff-lat"><span>Latitude</span><input id="ff-lat" name="lat" value="${esc(f.lat)}" inputmode="decimal" required pattern="-?\\d+(\\.\\d+)?"></label>
       <label class="field" for="ff-lon"><span>Longitude</span><input id="ff-lon" name="lon" value="${esc(f.lon)}" inputmode="decimal" required pattern="-?\\d+(\\.\\d+)?"></label>
     </div>
+    <label class="field" for="ff-elev"><span>Height above sea level, m <span class="hint" style="text-transform:none;letter-spacing:0">optional, from GPS or a map</span></span><input id="ff-elev" name="elev" value="${esc(f.elev ?? '')}" inputmode="numeric" pattern="\\d{1,4}" maxlength="4"></label>
     <label class="field" for="ff-place"><span>Place name <span class="hint" style="text-transform:none;letter-spacing:0">optional</span></span><input id="ff-place" name="place" value="${esc(f.place || '')}" maxlength="40"></label>
     <label class="field" for="ff-sow"><span>Sowing date</span><input type="date" id="ff-sow" name="sowing" value="${esc(f.sowing)}" required><span class="hint">A future date gives you a plan.</span></label>
     <label class="field" for="ff-var"><span>Variety</span>
@@ -433,7 +436,7 @@ function openFieldForm(existing) {
     if (!navigator.geolocation) return toast('This phone does not share its location with the app.');
     $('#ff-gps').textContent = 'Finding…';
     navigator.geolocation.getCurrentPosition(
-      (p) => { form.lat.value = p.coords.latitude.toFixed(4); form.lon.value = p.coords.longitude.toFixed(4); $('#ff-gps').textContent = 'Found'; },
+      (p) => { form.lat.value = p.coords.latitude.toFixed(4); form.lon.value = p.coords.longitude.toFixed(4); if (p.coords.altitude != null && (p.coords.altitudeAccuracy == null || p.coords.altitudeAccuracy < 50)) form.elev.value = Math.round(p.coords.altitude); $('#ff-gps').textContent = 'Found'; },
       (e) => { $('#ff-gps').textContent = 'Use my location'; toast(e.code === 1 ? 'Location permission was refused. Type the coordinates instead.' : 'Could not get a location. Try again outside.'); },
       { enableHighAccuracy: true, timeout: 20000 });
   };
@@ -442,7 +445,9 @@ function openFieldForm(existing) {
     const lat = +form.lat.value, lon = +form.lon.value;
     if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) return toast('Latitude must be between -90 and 90, and longitude between -180 and 180.');
     const variety = form.variety.value === '__other' ? form.varietyOther.value.trim() : form.variety.value;
-    const data = { name: form.name.value.trim(), lat, lon, place: form.place.value.trim(), sowing: form.sowing.value, cls: form.cls.value, variety };
+    const elev = form.elev.value.trim() === '' ? null : Math.round(+form.elev.value);
+    if (elev != null && !(elev >= 0 && elev <= 5000)) return toast('Height must be between 0 and 5,000 m.');
+    const data = { name: form.name.value.trim(), lat, lon, elev, place: form.place.value.trim(), sowing: form.sowing.value, cls: form.cls.value, variety };
     if (existing) Object.assign(existing, data, { example: false });
     else { const nf = { id: Store.uid(), logs: [], ...data }; state.fields.push(nf); state.activeId = nf.id; }
     persist(); closeSheet(); ctx.est = null; ctx.chat = []; location.hash = '#home'; refresh();
@@ -467,9 +472,9 @@ function openFieldList() {
 
 function openAbout() {
   openSheet(`<h2>How ${APP_NAME} works</h2>
-  <p>Maize develops with warmth, not with calendar days. ${APP_NAME} adds up each day's warmth above 10°C (growing degree days, capped at 30°C) from the weather at your field.</p>
+  <p>Maize develops with warmth, not with calendar days. ${APP_NAME} adds up warmth hour by hour from the weather at your field: nothing below 8°C, more as it gets warmer up to 34°C, and less again in great heat. If you give your field's height, it corrects for the difference from the weather data, which can be a few hundred metres off in hilly places.</p>
   <p>How much warmth your variety needs is not known in advance, so it starts from typical values for its maturity class, or all classes if you're not sure. Each record you log, such as emergence, leaf counts or silking, checks that guess against what your crop is doing, and the range narrows.</p>
-  <p>Weather after today is uncertain. ${APP_NAME} uses the 16-day forecast, then runs the rest of the season once with each of the last ${ctx.est?.nYears || 10} years' weather. The range covers 8 in 10 of those outcomes.</p>
+  <p>Weather after today is uncertain. ${APP_NAME} uses the 16-day forecast, trusting it less after the first week, then runs the rest of the season with each of the last ${ctx.est?.nYears || 10} years' weather. Dry soil delays silking and speeds up grain fill, and frost ends it. The range covers 8 in 10 of those outcomes.</p>
   <p class="small muted">Data: Open-Meteo forecast and historical reanalysis (ERA5), NASA POWER as a backup, ISRIC SoilGrids for soil texture. Starting values for each maturity class are fitted to public maize variety trials from Ethiopia and Nigeria. Everything you log stays on this phone.</p>
   <button class="btn" data-close>Close</button>`);
 }
@@ -485,10 +490,16 @@ const binders = {
       const rec = { id: Store.uid(), type: form.type.value, date: form.date.value, note: form.note.value.trim() || undefined };
       if (rec.type === 'leaves') rec.value = +form.value.value;
       if (rec.date < f.sowing) return toast('That date is before sowing.');
+      let warn = null;
+      if (['emergence', 'leaves', 'tassel', 'silk', 'maturity'].includes(rec.type)) {
+        const chk = E.validateLogs(f, [...f.logs, rec], localToday()).issues.find((i) => i.log === rec);
+        if (chk?.drop) return toast(`Not saved: this record ${chk.msg}.`);
+        if (chk) warn = `Saved, but please check: this record ${chk.msg}.`;
+      }
       f.logs.push(rec); persist();
       const before = ctx.est?.width;
       compute(); render();
-      toast(before != null && ctx.est ? `Saved. The range is now ${ctx.est.width} days wide (was ${before}).` : 'Saved.');
+      toast(warn || (before != null && ctx.est ? `Saved. The range is now ${ctx.est.width} days wide (was ${before}).` : 'Saved.'));
     };
     $('#view').querySelectorAll('[data-del]').forEach((b) => b.onclick = () => {
       f.logs = f.logs.filter((l) => l.id !== b.dataset.del); persist(); compute(); render(); toast('Record deleted.');
