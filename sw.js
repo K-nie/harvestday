@@ -1,7 +1,7 @@
 // Offline support: the app shell is cached on install and served cache-first.
 // Weather responses are cached by the app itself (localStorage), not here.
-const VERSION = 'harvestday-v3';
-const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/engine.js', 'js/data.js', 'js/store.js', 'js/simulate.js',
+const VERSION = 'harvestday-v4';
+const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/engine.js', 'js/data.js', 'js/store.js', 'js/learn.js', 'js/simulate.js',
   'manifest.webmanifest', 'icons/icon.svg', 'fonts/outfit-latin-300-normal.woff2', 'fonts/outfit-latin-400-normal.woff2', 'fonts/outfit-latin-500-normal.woff2', 'fonts/outfit-latin-600-normal.woff2', 'js/scene.js', 'js/version.js', 'js/credits.js', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
