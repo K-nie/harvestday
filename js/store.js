@@ -21,7 +21,7 @@ export function demoField(today) {
   // An example field so the app opens in a working state. Clearly named as an example.
   const d = (n) => new Date(Date.parse(today) + n * 864e5).toISOString().slice(0, 10);
   return {
-    id: 'demo', name: 'Example field', place: 'Machakos, Kenya', lat: -1.517, lon: 37.263,
+    id: 'demo', name: 'Example field', place: 'Ejura, Ghana', lat: 7.385, lon: -1.356, elev: 230,
     sowing: d(-41), cls: 'unknown', variety: '', seedNote: 'Seed from local market',
     example: true,
     logs: [

@@ -17,22 +17,20 @@
 <div class="scene" id="scene" aria-hidden="true"></div>
 <header class="top">
   <div class="wrap top-inner">
-    <div>
-      <div class="brand"><img class="brand-logo" src="icons/icon.svg" alt=""><span id="brand-name">HarvestDay</span></div>
-      <div class="brand-sub"><svg class="ico" viewBox="0 0 24 24"><path d="M12 21s-6-5.6-6-11a6 6 0 0112 0c0 5.4-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/></svg><span id="place">–</span></div>
-    </div>
-    <div class="top-actions">
-      <button class="circle" id="about-btn" aria-label="How HarvestDay works"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></button>
-      <button class="circle field-btn" id="field-switch" aria-label="Choose field"><b id="fs-initial">+</b></button>
+    <div class="brand"><img class="brand-logo" src="icons/icon.svg" alt=""><span id="brand-name">HarvestDay</span></div>
+    <button class="circle" id="about-btn" aria-label="How HarvestDay works"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></button>
+    <div class="field-row">
+      <button class="field-chip" id="field-switch" aria-label="Choose field"><span id="fs-name">Add a field</span><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      <span class="brand-sub"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6-5.6-6-11a6 6 0 0112 0c0 5.4-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/></svg><span id="place">–</span></span>
     </div>
   </div>
 </header>
 <main id="view" tabindex="-1"></main>
 <nav class="tabs" aria-label="Main">
-  <a href="#home" data-tab="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-5h4v5"/></svg><span class="sr">Field</span></a>
-  <a href="#log" data-tab="log"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V10"/><path d="M12 14c-3.5 0-6-2.2-6.5-6 3.6.2 6 2 6.5 6zM12 11c.4-3.6 3-5.6 6.5-6-.4 3.8-3 6-6.5 6z"/></svg><span class="sr">Log</span></a>
-  <a href="#plan" data-tab="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span class="sr">Plan</span></a>
-  <a href="#ask" data-tab="ask"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14a1 1 0 011 1v9a1 1 0 01-1 1h-8l-5 4v-4H5a1 1 0 01-1-1V6a1 1 0 011-1z"/></svg><span class="sr">Ask</span></a>
+  <a href="#home" data-tab="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-5h4v5"/></svg><span class="lbl">Field</span></a>
+  <a href="#log" data-tab="log"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V10"/><path d="M12 14c-3.5 0-6-2.2-6.5-6 3.6.2 6 2 6.5 6zM12 11c.4-3.6 3-5.6 6.5-6-.4 3.8-3 6-6.5 6z"/></svg><span class="lbl">Record</span></a>
+  <a href="#plan" data-tab="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span class="lbl">Plan</span></a>
+  <a href="#ask" data-tab="ask"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14a1 1 0 011 1v9a1 1 0 01-1 1h-8l-5 4v-4H5a1 1 0 01-1-1V6a1 1 0 011-1z"/></svg><span class="lbl">Ask</span></a>
 </nav>
 <div class="sheet-backdrop" id="sheet-backdrop" hidden></div>
 <section class="drawer" id="sheet" hidden aria-modal="true" role="dialog"></section>
