@@ -1,16 +1,40 @@
 // Field and log storage on the phone. Works offline; nothing leaves the device.
+// The state lives in IndexedDB, which holds hundreds of farms and their photos.
+// localStorage is the fallback where IndexedDB is unavailable, and the source
+// of state saved by builds before IndexedDB was used (copied over once).
+import * as IDB from './idb.js';
+
 const KEY = 'mm.state.v1';
+let useIdb = false;
 
 const blank = () => ({ fields: [], activeId: null });
+const valid = (s) => s && typeof s === 'object' && Array.isArray(s.fields);
 
 export function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY));
-    return s && Array.isArray(s.fields) ? s : blank();
+    return valid(s) ? s : blank();
   } catch { return blank(); }
 }
 
-export function save(state) {
+// Resolves to the saved state. Call once at start-up, before save().
+export async function init() {
+  useIdb = await IDB.available();
+  if (!useIdb) return load();
+  const s = await IDB.get(KEY);
+  if (valid(s)) return s;
+  const old = load();
+  try { await IDB.set(KEY, old); localStorage.removeItem(KEY); } catch { useIdb = false; }
+  return old;
+}
+
+// Returns false when the state could not be saved. With IndexedDB the write
+// finishes after this returns; onError is called if it then fails.
+export function save(state, onError) {
+  if (useIdb) {
+    IDB.set(KEY, state).catch(() => onError?.());
+    return true;
+  }
   try { localStorage.setItem(KEY, JSON.stringify(state)); return true; }
   catch { return false; }
 }
