@@ -881,13 +881,24 @@ export function plantingAdvice({ daily, fromIso, weeks = 26, step = 14, awc = 14
 }
 
 // ---------- plain-language answers (Phase 1 assistant, rule-based) ----------
+const NEXT_ANSWER = {
+  emergence: 'Log the date when most seedlings came up. It sets the start of the crop clock.',
+  leaves: 'Count the leaves with a visible collar on 5 plants, including dead lower leaves, and log the average. Then log the day half the plants show silks.',
+  silk: 'Watch for silks. Log the day about half the plants show silks. That record narrows the range the most.',
+  milkline: 'Break a cob in the middle and look at the kernels from the side. Log the day the line between the hard top and the milky base is halfway down. Black layer usually follows about two weeks later.',
+  maturity: 'Log the date most cobs reach black layer (a dark line at the base of the kernel). That confirms maturity and improves forecasts for your area.',
+  harvest: 'Log the day you harvest. It improves forecasts for other farmers nearby.',
+};
+
 export function answer(q, ctx) {
   const t = q.toLowerCase();
   const { est, risk, harvest, fmt } = ctx;
   if (!est) return 'Add a field first, then I can answer questions about it.';
   const range = `${fmt(est.matDates.p10)} and ${fmt(est.matDates.p90)}${est.matLater ? ' or later' : ''}`;
   const an = (w) => (/^[aeiou]/i.test(w) ? `an ${w}` : `a ${w}`);
-  if (/(heat|hot|temperature|drought|dry|water|stress)/.test(t)) {
+  // Questions about the grain or the harvest go to the harvest answer even when they say "dry".
+  const aboutHarvest = /(harvest|pick|grain|cob|kernel)/.test(t);
+  if (!aboutHarvest && /(heat|hot|temperature|drought|dry|water|stress)/.test(t)) {
     if (risk.past) return 'Flowering has passed, so heat and drought at flowering are no longer a risk this season.';
     const parts = [];
     if (risk.heatDays.length) parts.push(`The forecast shows ${risk.heatDays.length} day${risk.heatDays.length > 1 ? 's' : ''} at ${HEAT_T}°C or hotter while your maize flowers, the stage when heat does most harm to yield.`);
@@ -896,17 +907,16 @@ export function answer(q, ctx) {
     if (risk.droughtDays.length) parts.push('Soil water is forecast to run low during flowering. If you can irrigate, do it then.');
     return parts.join(' ');
   }
-  if (/(harvest|rain|pick|dry)/.test(t)) {
+  if (aboutHarvest || /(rain|dry)/.test(t)) {
     const b = harvest.best;
     return `Plan to harvest between ${fmt(harvest.start)} and ${fmt(harvest.end)}. That allows about ${harvest.dryDownDays} days for the grain to dry in the field after it matures.` +
       (b ? ` The driest stretch ${b.fcst ? 'in the forecast' : 'in past years'} is ${fmt(b.from)} to ${fmt(b.to)}.` : '');
   }
   if (/(wide|why|sure|confiden|accura|range)/.test(t)) return `${est.reason} Right now 80% of likely outcomes fall between ${range}.${est.warnings.length ? ' ' + est.warnings[0].msg : ''}`;
   if (/(log|record|next|observe|count)/.test(t)) {
-    const has = (x) => ctx.logs.some((l) => l.type === x);
-    if (!has('emergence')) return 'Log the date when most seedlings came up. It sets the start of the crop clock.';
-    if (!has('silk') && !has('tassel')) return 'Count the leaves with a visible collar on 5 plants, including dead lower leaves, and log the average. Then log the day half the plants show silks.';
-    return 'Log the date most cobs reach black layer (a dark line at the base of the kernel). That confirms maturity and improves forecasts for your area.';
+    const has = (x) => (ctx.logs || []).some((l) => l.type === x);
+    const next = ctx.next || (has('maturity') ? 'harvest' : has('milkline') ? 'maturity' : !has('emergence') ? 'emergence' : !has('silk') && !has('tassel') ? 'leaves' : 'milkline');
+    return NEXT_ANSWER[next] || NEXT_ANSWER.leaves;
   }
   if (/(plant|sow|variety|seed|when should)/.test(t)) {
     const a = ctx.advice?.best;

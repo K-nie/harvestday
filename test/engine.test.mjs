@@ -188,3 +188,16 @@ test('a season with silking teaches the site offset, and the next season nearby 
   // no flowering record, no learning
   assert.equal(Learn.learnSeason({ ...field, logs: [] }, recs, { ...run, logs: [] }).length, 0);
 });
+
+test('Ask sends grain-drying questions to the harvest answer and follows the next record', () => {
+  const est = E.estimate({ field, daily, today });
+  const risk = E.floweringRisk(est, { awc: soil.awc });
+  const harvest = E.harvestWindow(est);
+  const fmt = (iso) => iso;
+  const ctx = { est, risk, harvest, logs: [], fmt };
+  assert.match(E.answer('When will the grain be dry?', ctx), /^Plan to harvest/);
+  assert.match(E.answer('Is there a heat risk?', ctx), /35°C|flower/i);
+  assert.match(E.answer('What should I log next?', { ...ctx, next: 'milkline' }), /halfway down/);
+  // without a suggestion from the screen, a logged milk line leads to black layer, not seedlings
+  assert.match(E.answer('What should I log next?', { ...ctx, logs: [{ type: 'milkline', date: today }] }), /black layer/);
+});

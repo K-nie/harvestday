@@ -4,6 +4,7 @@ const { chromium } = require('playwright');
 const path = require('path');
 const OUT = process.argv[2] || '.';
 const MODE = process.argv[3] || 'mock'; // 'mock' or 'offline'
+const shot0 = (p, file) => p.screenshot({ path: file });
 (async () => {
   const { simulatedWeather } = await import(path.resolve(__dirname, '../js/simulate.js'));
   const b = await chromium.launch();
@@ -29,6 +30,9 @@ const MODE = process.argv[3] || 'mock'; // 'mock' or 'offline'
     await p.route(/open-meteo\.com|isric\.org|nasa\.gov/, (r) => r.abort());
   }
   await p.goto('http://localhost:8123/');
+  // first run opens on the welcome screen; open the example field from there
+  await p.waitForSelector('[data-act=demo]'); await shot0(p, `${OUT}/0-welcome.png`);
+  await p.click('[data-act=demo]');
   await p.waitForSelector('.big', { timeout: 20000 });
   const shot = async (n) => { await p.addStyleTag({ content: '.tabs{position:absolute;bottom:16px}' }); await p.screenshot({ path: `${OUT}/${n}.png`, fullPage: true }); };
   await shot('1-home');
@@ -42,7 +46,7 @@ const MODE = process.argv[3] || 'mock'; // 'mock' or 'offline'
   await shot('3-plan');
   await p.goto('http://localhost:8123/#ask'); await p.click('.prompts >> text=Is there a heat risk?'); await p.click('.prompts >> text=When should I harvest?');
   await shot('4-ask');
-  await p.goto('http://localhost:8123/#home'); await p.waitForSelector('.big'); await p.click('#field-switch'); await p.click('[data-act=new-field] >> nth=-1');
+  await p.goto('http://localhost:8123/#home'); await p.waitForSelector('.big'); await p.click('#field-switch'); await p.click('#sheet [data-act=new-field]');
   await p.waitForSelector('#field-form'); await p.screenshot({ path: `${OUT}/5-add-field.png` });
   await p.fill('#ff-name', 'Test'); await p.fill('#ff-lat', '-14.98'); await p.fill('#ff-lon', '28.38'); await p.fill('#ff-sow', today);
   await p.check('input[name=cls][value=medium]', { force: true }); await p.click('#field-form button[type=submit]');
