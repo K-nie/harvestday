@@ -3,7 +3,10 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Harvest: maize maturity, harvest window and flowering alerts for smallholder farmers",
+  "description": "HarvestDay: maize maturity, harvest window and flowering alerts for smallholder farmers",
+  "author": "Benjamin Narh-Madey",
+  "license": "UNLICENSED",
+  "homepage": "https://github.com/K-nie/harvestday",
   "scripts": {
     "test": "node --test test/engine.test.mjs",
     "build:web": "node scripts/build-web.mjs",
