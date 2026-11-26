@@ -682,6 +682,20 @@ function bindCommon(f) {
   });
 }
 
+// A small JPEG data URL of a picked photo (used for visit photos in officer mode).
+function thumbnail(file, max) {
+  return new Promise((res, rej) => {
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src); res(c.toDataURL('image/jpeg', 0.7));
+    };
+    img.onerror = rej; img.src = URL.createObjectURL(file);
+  });
+}
+
 // ---------- drawer, toast ----------
 // An open sheet adds a history entry, so the phone's Back button closes it
 // instead of switching tabs underneath it.

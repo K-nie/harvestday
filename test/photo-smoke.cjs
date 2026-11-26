@@ -125,7 +125,7 @@ const WIDTH = +(process.argv[3] || 390);
   await p.click('#field-form button[type=submit]');
   await p.waitForSelector('#sheet', { state: 'hidden' });
   await p.waitForTimeout(800);
-  const st = await p.evaluate(() => JSON.parse(localStorage.getItem('mm.state.v1')).fields[0]);
+  const st = await p.evaluate(async () => { let s = null; try { s = await (await import('/js/idb.js')).get('mm.state.v1'); } catch { /* older storage */ } return (s || JSON.parse(localStorage.getItem('mm.state.v1'))).fields[0]; });
   console.log('saved field:', st.variety, st.cls, JSON.stringify(st.seedBag), 'cover', !!st.cover, 'spot', JSON.stringify(st.photoSpot));
   await p.waitForSelector('.big', { timeout: 20000 });
   await shot('p13-home-with-photo', false);
