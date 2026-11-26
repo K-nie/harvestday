@@ -6,6 +6,8 @@ import * as Locate from './locate.js';
 import { paintField } from './scene.js';
 import { BUILD } from './version.js';
 import { DEVELOPER, COPYRIGHT_HOLDER, COPYRIGHT_FROM } from './credits.js';
+import * as Walk from './photowalk.js';
+import * as Photos from './photos.js';
 import { createOfficer, OFFICER_ROUTES } from './officer-ui.js';
 
 export const APP_NAME = 'HarvestDay';
@@ -28,6 +30,7 @@ const LOG_TYPES = {
   harvest: ['Harvested', 'The day you harvested'],
   note: ['Note', 'Anything else'],
   photo: ['Photo', ''],
+  drycard: ['Grain dry test', 'DryCard or salt test'],
 };
 
 let state = await Store.init();
@@ -82,8 +85,8 @@ let sceneKey = '';
 function paintScene(f, short) {
   const el = $('#scene');
   el.classList.toggle('short', !!short);
-  const photo = f ? [...f.logs].reverse().find((l) => l.photo)?.photo : null;
-  const key = photo ? `p:${photo.length}:${f.id}` : `s:${Math.round(innerWidth / 50)}`;
+  const photo = f ? f.cover || [...f.logs].reverse().find((l) => l.photo)?.photo : null;
+  const key = photo ? `p:${photo.length}:${photo.slice(-24)}:${f.id}` : `s:${Math.round(innerWidth / 50)}`;
   if (key === sceneKey) return;
   sceneKey = key;
   el.innerHTML = '';
@@ -97,7 +100,7 @@ function render() {
   const off = officer.on();
   const nav = document.querySelector('.tabs');
   if (nav.dataset.mode !== (off ? 'officer' : 'farmer')) { nav.innerHTML = off ? officer.navHtml() : FARMER_NAV; nav.dataset.mode = off ? 'officer' : 'farmer'; }
-  const tab = off && !OFFICER_ROUTES.includes(r) ? 'farms' : r;
+  const tab = off && !OFFICER_ROUTES.includes(r) ? 'farms' : r === 'photos' ? 'log' : r;
   nav.querySelectorAll('a').forEach((a) => {
     if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
@@ -118,7 +121,7 @@ function render() {
   paintScene(f, r !== 'home');
   const v = $('#view');
   if (!f || (off && f.example && !state.fields.some((x) => !x.example))) { if (off) { location.hash = '#farms'; return; } v.innerHTML = viewWelcome(); bindWelcome(); return; }
-  const views = { home: viewHome, log: viewLog, plan: viewPlan, ask: viewAsk };
+  const views = { home: viewHome, log: viewLog, plan: viewPlan, ask: viewAsk, photos: Walk.viewPhotos };
   v.innerHTML = `<div class="wrap">${off ? officer.fieldBar(f) : ''}${notices()}${(views[r] || viewHome)(f)}</div>`;
   bindCommon(f);
   if (off) officer.bindFieldBar(f);
@@ -322,10 +325,9 @@ function viewHome(f) {
     </section>
 
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-      <button class="btn lime" data-act="photo">${I.cam}Add photo</button>
+      <a class="btn lime" href="#photos">${I.cam}Photo walk</a>
       <a class="btn" href="#log">${I.sprout}Log a record</a>
     </div>
-    <input type="file" accept="image/*" capture="environment" id="photo-input" hidden>
   </div>
   <footer class="src">Weather: ${esc((ctx.wx.sources || []).join(', '))}. Soil: ${esc(ctx.wx.soil?.src || '')}${ctx.wx.soil?.awc ? `, about ${ctx.wx.soil.awc} mm of water per metre` : ''}. After the forecast, the season is run with each of the last ${est.nYears} years.${ctx.siteBias ? ` Warmth correction learnt from ${ctx.siteBias.n === 1 ? 'one earlier season' : `${ctx.siteBias.n} earlier seasons`} on this phone within 40 km.` : ''}<br><button class="linkbtn src-more" data-act="about">How this works</button></footer>`;
 }
@@ -369,7 +371,8 @@ const HELP = {
 function viewLog(f) {
   const today = localToday();
   const logs = [...f.logs].sort((a, b) => b.date.localeCompare(a.date));
-  const next = nextRecord(f);
+  const next = forcedLogType || nextRecord(f);
+  forcedLogType = null;
   return `<div class="page-head"><h1>Log what you see</h1><p class="muted">Each record narrows the maturity range. Most useful next: <b style="color:var(--ink);font-weight:500">${LOG_TYPES[next][0].toLowerCase()}</b>.</p></div>
   <div class="stack">
     <section class="glass panel">
@@ -387,10 +390,9 @@ function viewLog(f) {
       </form>
     </section>
     <section class="glass panel">
-      <div class="panel-head"><div class="panel-title">Records</div><button class="btn sm" data-act="photo">${I.cam}Photo</button></div>
-      <input type="file" accept="image/*" capture="environment" id="photo-input" hidden>
-      ${logs.length ? `<ul class="records">${logs.map((l) => `<li><div class="d"><b>${fmt(l.date, { day: 'numeric' })}</b><small>${fmt(l.date, { month: 'short' })}</small></div><div><b style="font-weight:500">${esc(LOG_TYPES[l.type]?.[0] || l.type)}${l.type === 'leaves' ? `: ${esc(l.value)} leaves` : ''}</b>${l.note ? `<div class="small muted">${esc(l.note)}</div>` : ''}${l.photo ? `<img src="${l.photo}" alt="Field photo">` : ''}</div><button class="x" data-del="${l.id}" aria-label="Delete ${esc(LOG_TYPES[l.type]?.[0] || 'record')} record from ${fmt(l.date)}">✕</button></li>`).join('')}</ul>` : '<p class="muted">No records yet.</p>'}
-      <p class="small muted">Photos stay on this phone. Your latest photo becomes the background of your field screen. Reading the growth stage from photos comes later.</p>
+      <div class="panel-head"><div class="panel-title">Records</div><a class="btn sm" href="#photos">${I.cam}Photo walk</a></div>
+      ${logs.length ? `<ul class="records">${logs.map((l) => `<li><div class="d"><b>${fmt(l.date, { day: 'numeric' })}</b><small>${fmt(l.date, { month: 'short' })}</small></div><div><b style="font-weight:500">${esc(LOG_TYPES[l.type]?.[0] || l.type)}${l.type === 'leaves' ? `: ${esc(l.value)} leaves` : l.type === 'drycard' ? `: ${l.value === 'dry' ? 'dry enough to store' : 'not dry yet'}` : ''}</b>${l.note ? `<div class="small muted">${esc(l.note)}</div>` : ''}${l.photo ? `<img src="${l.photo}" alt="Field photo">` : ''}</div><button class="x" data-del="${l.id}" aria-label="Delete ${esc(LOG_TYPES[l.type]?.[0] || 'record')} record from ${fmt(l.date)}">✕</button></li>`).join('')}</ul>` : '<p class="muted">No records yet.</p>'}
+      <p class="small muted">Photo walk photos stay on this phone. Your latest whole-plant photo becomes the background of your field screen. Reading the growth stage from photos comes later.</p>
     </section>
   </div>`;
 }
@@ -463,7 +465,9 @@ function openFieldForm(existing, { farmerId } = {}) {
   const off = officer.on();
   const owner = off ? (state.farmers || []).find((x) => x.id === (farmerId || existing?.farmerId)) : null;
   const f = existing || { name: owner && !(state.fields.some((x) => x.farmerId === owner.id)) ? 'Main field' : '', lat: '', lon: '', sowing: localToday(), cls: 'unknown', variety: '' };
-  const known = E.VARIETIES.some((v) => v.name === f.variety);
+  const OTHER_COUNTRIES = E.VARIETIES.filter((v) => !Walk.byName(v.name));
+  const known = f.variety === Walk.SAVED_SEED || Walk.GH_VARIETIES.some((v) => v.name === f.variety) || OTHER_COUNTRIES.some((v) => v.name === f.variety);
+  let bag = null; // a seed-bag scan waiting to be saved with the field
   openSheet(`<h2>${existing ? 'Edit field' : owner ? `Add ${esc(owner.name.split(/\s+/)[0])}'s field` : 'Add a field'}</h2>
   ${!existing && owner ? '<p>Stand in the field and tap Use my location.</p>' : ''}
   <form id="field-form">
@@ -478,13 +482,19 @@ function openFieldForm(existing, { farmerId } = {}) {
     <label class="field" for="ff-place"><span>Place name <span class="hint" style="text-transform:none;letter-spacing:0">optional</span></span><input id="ff-place" name="place" value="${esc(f.place || '')}" maxlength="40"></label>
     ${off ? `<label class="field" for="ff-acres"><span>Size in acres <span class="hint" style="text-transform:none;letter-spacing:0">optional</span></span><input id="ff-acres" name="acres" value="${esc(f.acres ?? '')}" inputmode="decimal" pattern="\\d{1,4}(\\.\\d{1,2})?" maxlength="7"></label>` : ''}
     <label class="field" for="ff-sow"><span>Sowing date</span><input type="date" id="ff-sow" name="sowing" value="${esc(f.sowing)}" required><span class="hint">A future date gives you a plan.</span></label>
-    <label class="field" for="ff-var"><span>Variety</span>
-      <select id="ff-var" name="variety">
+    <div class="field"><span>Variety</span>
+      <button type="button" class="btn" id="ff-scan">${I.cam}Scan the seed bag</button>
+      <div class="scan-out" id="ff-scan-out" role="status" hidden></div>
+      <select id="ff-var" name="variety" aria-label="Variety">
         <option value="">I don't know</option>
-        ${E.VARIETIES.map((v) => `<option ${f.variety === v.name ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}
+        <option value="${Walk.SAVED_SEED}" ${f.variety === Walk.SAVED_SEED ? 'selected' : ''}>Seed from my own harvest</option>
+        <optgroup label="Ghana">${Walk.GH_VARIETIES.map((v) => `<option ${f.variety === v.name ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</optgroup>
+        <optgroup label="Other countries">${OTHER_COUNTRIES.map((v) => `<option ${f.variety === v.name ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</optgroup>
         <option value="__other" ${f.variety && !known ? 'selected' : ''}>Other (type it)</option>
-      </select></label>
-    <input id="ff-var-other" name="varietyOther" aria-label="Variety name" placeholder="Variety name" value="${esc(f.variety && !known ? f.variety : '')}" maxlength="40">
+      </select>
+      <span class="hint" id="ff-var-hint"></span></div>
+    <input id="ff-var-other" name="varietyOther" aria-label="Variety name" placeholder="Variety name" value="${esc(f.variety && !known ? f.variety : '')}" maxlength="40" autocomplete="off">
+    <div class="chips" id="ff-var-sugg" hidden></div>
     <fieldset><legend>Maturity on the seed bag</legend>
       <div class="tiles five">${[['unknown', 'Not sure'], ['early', 'Early'], ['medium', 'Medium'], ['late', 'Late'], ['verylate', 'V. late']].map(([k, l]) => `<label><input type="radio" name="cls" value="${k}" ${f.cls === k ? 'checked' : ''}><b>${l}</b></label>`).join('')}</div>
     </fieldset>
@@ -493,13 +503,54 @@ function openFieldForm(existing, { farmerId } = {}) {
   </form>`);
   const form = $('#field-form');
   const other = $('#ff-var-other');
-  const syncOther = () => { other.hidden = form.variety.value !== '__other'; };
+  const sugg = $('#ff-var-sugg'), hint = $('#ff-var-hint'), scanOut = $('#ff-scan-out');
+  const setCls = (cls) => { if (cls) form.querySelector(`input[name="cls"][value="${cls}"]`).checked = true; };
+  const syncOther = () => {
+    other.hidden = form.variety.value !== '__other';
+    if (other.hidden) sugg.hidden = true;
+    const gh = Walk.byName(form.variety.value);
+    hint.textContent = gh ? `${Walk.varietyLine(gh)}. To be checked with CSIR.` : form.variety.value === Walk.SAVED_SEED ? 'Saved seed can be a mix, so the range starts wide. Your records narrow it.' : '';
+  };
+  const pick = (name) => { form.variety.value = name; const v = Walk.byName(name) || E.VARIETIES.find((x) => x.name === name); setCls(v?.cls); syncOther(); };
   form.variety.onchange = () => {
+    if (bag && form.variety.value !== bag.variety) bag.variety = null;
     syncOther();
-    const v = E.VARIETIES.find((x) => x.name === form.variety.value);
-    if (v) form.querySelector(`input[name="cls"][value="${v.cls}"]`).checked = true;
+    const v = Walk.byName(form.variety.value) || E.VARIETIES.find((x) => x.name === form.variety.value);
+    if (v) setCls(v.cls);
+  };
+  // typing a name the list doesn't have: offer the closest Ghana varieties
+  other.oninput = () => {
+    const s = Walk.suggestVarieties(other.value);
+    sugg.hidden = !s.length;
+    sugg.innerHTML = s.length ? `<span class="hint">Did you mean</span>${s.map((v) => `<button type="button" class="chip" data-v="${esc(v.name)}">${esc(v.name)}</button>`).join('')}` : '';
+    sugg.querySelectorAll('[data-v]').forEach((b) => b.onclick = () => pick(b.dataset.v));
   };
   syncOther();
+  $('#ff-scan').onclick = async () => {
+    const say = (t) => { scanOut.hidden = false; scanOut.innerHTML = `<p>${esc(t)}</p>`; };
+    let res;
+    try { res = await Walk.scanBag(say); } catch (e) { return say(`Could not use the photo: ${e.message}`); }
+    if (!res) return;
+    const r = res.reading;
+    bag = { blob: res.blob, lot: r.lot, variety: r.variety?.name || null, score: r.score, reader: res.reader, scannedAt: new Date().toISOString(), days: r.maturity.days, group: r.maturity.group };
+    const lot = r.lot ? ` Lot ${esc(r.lot)}.` : '';
+    if (r.variety) {
+      scanOut.innerHTML = `<p>The bag says <b>${esc(r.variety.name)}</b>: ${esc(Walk.varietyLine(r.variety))}.${lot}</p>
+        <div class="two"><button type="button" class="btn lime sm" data-use>Use ${esc(r.variety.name)}</button><button type="button" class="btn sm" data-not>Not right</button></div>
+        ${r.others.length ? `<div class="chips"><span class="hint">Or</span>${r.others.map((v) => `<button type="button" class="chip" data-v="${esc(v.name)}">${esc(v.name)}</button>`).join('')}</div>` : ''}`;
+      scanOut.querySelector('[data-use]').onclick = () => { pick(r.variety.name); bag.variety = r.variety.name; scanOut.innerHTML = `<p>✓ ${esc(r.variety.name)} set from the seed bag.${lot}</p>`; };
+      scanOut.querySelector('[data-not]').onclick = () => { form.variety.value = '__other'; syncOther(); other.focus(); scanOut.innerHTML = '<p>Type the name from the bag below.</p>'; };
+      scanOut.querySelectorAll('[data-v]').forEach((b) => b.onclick = () => { pick(b.dataset.v); bag.variety = b.dataset.v; });
+    } else {
+      const why = !res.reader ? 'This phone cannot read text from photos yet.' : res.error ? 'The bag could not be read.' : 'No variety name from the Ghana list was found on the bag.';
+      const m = r.maturity;
+      scanOut.innerHTML = `<p>${why} Type the name printed on the bag below.${m.group ? ` The bag says <b>${esc(Walk.GROUPS[m.group].label.toLowerCase())}</b>${m.days ? `, about ${m.days} days` : ''}, so the maturity is set to match.` : ''}${lot}</p>
+        ${r.text ? `<details class="more"><summary>What was read</summary><pre>${esc(r.text.slice(0, 600))}</pre></details>` : ''}
+        <p class="small muted">The photo of the bag is kept with the field.</p>`;
+      if (r.cls) setCls(r.cls);
+      form.variety.value = '__other'; syncOther(); other.focus();
+    }
+  };
   $('#ff-gps').onclick = async () => {
     const btn = $('#ff-gps'), note = $('#ff-gps-note');
     const app = !!globalThis.Capacitor?.isNativePlatform?.();
@@ -526,12 +577,15 @@ function openFieldForm(existing, { farmerId } = {}) {
     if (elev != null && !(elev >= 0 && elev <= 5000)) return toast('Height must be between 0 and 5,000 m.');
     const data = { name: form.name.value.trim(), lat, lon, elev, place: form.place.value.trim(), sowing: form.sowing.value, cls: form.cls.value, variety };
     if (form.acres) data.acres = form.acres.value.trim() === '' ? undefined : +form.acres.value;
+    if (bag) data.seedBag = { variety: bag.variety, lot: bag.lot, matched: bag.variety && bag.variety === variety ? 'scan' : 'typed', score: bag.score, reader: bag.reader, scannedAt: bag.scannedAt };
+    let target = existing;
     if (existing) Object.assign(existing, data, { example: false });
     else {
-      const nf = { id: Store.uid(), logs: [], ...data, created: localToday() };
-      if (owner) nf.farmerId = owner.id;
-      state.fields.push(nf); state.activeId = nf.id;
+      target = { id: Store.uid(), logs: [], ...data, created: localToday() };
+      if (owner) target.farmerId = owner.id;
+      state.fields.push(target); state.activeId = target.id;
     }
+    if (bag?.blob) Walk.keepBagPhoto(target, bag.blob).then((id) => { if (id && target.seedBag) { target.seedBag.photoId = id; persist(); } });
     persist(); ctx.est = null; ctx.chat = [];
     if (off && !existing) {
       closeSheet().then(() => { if (location.hash !== '#farms') location.hash = '#farms'; else render(); toast(`Saved. ${owner ? `${owner.name.split(/\s+/)[0]}'s` : 'The'} forecast is on its way.`); officer.summarizeAll(); });
@@ -543,6 +597,7 @@ function openFieldForm(existing, { farmerId } = {}) {
     const b = e.currentTarget;
     if (b.dataset.armed) {
       state.fields = state.fields.filter((x) => x.id !== existing.id);
+      Photos.removeField(existing.id).catch(() => { /* nothing stored */ });
       state.activeId = state.fields[0]?.id || null; persist(); ctx.est = null;
       closeSheet().then(() => { if (officer.on()) location.hash = '#farms'; refresh(); });
     } else { b.dataset.armed = '1'; b.textContent = 'Tap again to delete it and its records'; }
@@ -603,19 +658,10 @@ const binders = {
     form.querySelectorAll('input[name=type]').forEach((r) => (r.onchange = sync)); sync();
     form.onsubmit = (e) => {
       e.preventDefault();
-      const rec = { id: Store.uid(), type: form.type.value, date: form.date.value, note: form.note.value.trim() || undefined };
+      const rec = { type: form.type.value, date: form.date.value, note: form.note.value.trim() || undefined };
       if (rec.type === 'leaves') rec.value = +form.value.value;
-      if (rec.date < f.sowing) return toast('That date is before sowing.');
-      let warn = null;
-      if (['emergence', 'leaves', 'tassel', 'silk', 'milkline', 'maturity'].includes(rec.type)) {
-        const chk = E.validateLogs(f, [...f.logs, rec], localToday()).issues.find((i) => i.log === rec);
-        if (chk?.drop) return toast(`Not saved: this record ${chk.msg}.`);
-        if (chk) warn = `Saved, but please check: this record ${chk.msg}.`;
-      }
-      f.logs.push(rec); persist();
-      const before = ctx.est?.width;
-      compute(); render();
-      toast(warn || (before != null && ctx.est ? `Saved. The range is now ${ctx.est.width} days wide (was ${before}).` : 'Saved.'));
+      const msg = addRecord(f, rec);
+      render(); toast(msg);
     };
     $('#view').querySelectorAll('[data-del]').forEach((b) => b.onclick = () => {
       const i = f.logs.findIndex((l) => l.id === b.dataset.del);
@@ -627,6 +673,7 @@ const binders = {
       } });
     });
   },
+  photos(f) { Walk.bindPhotos(f); },
   ask(f) {
     if (pendingQ) { const q = pendingQ; pendingQ = null; setTimeout(() => ask(q)); }
     const ask = (q) => {
@@ -642,6 +689,23 @@ const binders = {
   },
 };
 
+// Saves a record and returns what to tell the farmer. Used by the Log form and the photo walk.
+function addRecord(f, input) {
+  const rec = { id: Store.uid(), ...input };
+  if (rec.date < f.sowing) return 'Not saved: that date is before sowing.';
+  let warn = null;
+  if (['emergence', 'leaves', 'tassel', 'silk', 'milkline', 'maturity'].includes(rec.type)) {
+    const chk = E.validateLogs(f, [...f.logs, rec], localToday()).issues.find((i) => i.log === rec);
+    if (chk?.drop) return `Not saved: this record ${chk.msg}.`;
+    if (chk) warn = `Saved, but please check: this record ${chk.msg}.`;
+  }
+  f.logs.push(rec); persist();
+  const before = ctx.est?.width;
+  compute();
+  return warn || (before != null && ctx.est && ctx.est.width !== before ? `Saved. The range is now ${ctx.est.width} days wide (was ${before}).` : 'Saved.');
+}
+let forcedLogType = null;
+
 let pendingQ = null;
 function bindCommon(f) {
   const v = $('#view');
@@ -654,18 +718,9 @@ function bindCommon(f) {
     const text = `${APP_NAME} · ${f.name}: maize likely mature ${fmtRange(est.matDates.p10, est.matDates.p90)}. Harvest ${fmtRange(h.start, h.end)}${h.best ? `, driest ${fmtRange(h.best.from, h.best.to)}` : ''}.`;
     try { await navigator.clipboard.writeText(text); toast('Copied. Paste it into an SMS or WhatsApp.'); } catch { toast(text); }
   });
-  const input = $('#photo-input');
-  v.querySelectorAll('[data-act="photo"]').forEach((b) => b.onclick = () => input?.click());
-  if (input) input.onchange = async () => {
-    const file = input.files[0]; if (!file) return;
-    try {
-      const photo = await thumbnail(file, 480);
-      f.logs.push({ id: Store.uid(), type: 'photo', date: localToday(), photo, note: ctx.est ? `Estimated stage ${ctx.est.stage.code}` : undefined });
-      persist(); toast('Photo saved to your records.'); if (location.hash !== '#log') location.hash = '#log'; else render();
-    } catch { toast('Could not read that photo.'); }
-  };
 }
 
+// A small JPEG data URL of a picked photo (used for visit photos in officer mode).
 function thumbnail(file, max) {
   return new Promise((res, rej) => {
     const img = new Image();
@@ -683,7 +738,11 @@ function thumbnail(file, max) {
 // An open sheet adds a history entry, so the phone's Back button closes it
 // instead of switching tabs underneath it.
 let sheetEntry = false;
-function openSheet(html) {
+let sheetOnClose = null;
+function sheetClosed() { const cb = sheetOnClose; sheetOnClose = null; cb?.(); }
+function openSheet(html, { onClose } = {}) {
+  const replaced = sheetOnClose; sheetOnClose = onClose || null;
+  replaced?.();
   const s = $('#sheet');
   s.innerHTML = `<button type="button" class="sheet-close" data-close aria-label="Close">✕</button>${html}`;
   if (s.hidden && !sheetEntry) { history.pushState({ sheet: true }, ''); sheetEntry = true; }
@@ -699,14 +758,15 @@ function hideSheet() { $('#sheet').hidden = true; $('#sheet-backdrop').hidden = 
 function closeSheet() {
   if ($('#sheet').hidden) return Promise.resolve();
   hideSheet();
-  if (!sheetEntry) return Promise.resolve();
-  return new Promise((res) => { sheetPopped = res; history.back(); });
+  if (!sheetEntry) { sheetClosed(); return Promise.resolve(); }
+  return new Promise((res) => { sheetPopped = () => { sheetClosed(); res(); }; history.back(); });
 }
 let sheetPopped = null;
 window.addEventListener('popstate', () => {
   if (sheetEntry && !(history.state && history.state.sheet)) {
     sheetEntry = false; hideSheet();
-    const r = sheetPopped; sheetPopped = null; r?.();
+    const r = sheetPopped; sheetPopped = null;
+    if (r) r(); else sheetClosed();
   }
 });
 let toastT;
@@ -766,6 +826,11 @@ const officer = createOfficer({
 });
 
 // ---------- boot ----------
+Walk.init({
+  $, esc, fmt, toast, openSheet, closeSheet, persist, render, localToday, ctx, addRecord,
+  state: () => state, appName: APP_NAME, appVersion: BUILD.name || 'dev',
+  setNextLogType: (t) => { forcedLogType = t; },
+});
 document.title = APP_NAME;
 $('#brand-name').textContent = APP_NAME;
 $('#about-btn').onclick = () => openAbout();
