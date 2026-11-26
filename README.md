@@ -85,10 +85,35 @@ js/data.js                   API calls and offline cache
 js/simulate.js               simulated weather fallback
 js/store.js                  fields and logs on the device
 js/learn.js                  learns each field's warmth correction; opt-in sharing queue
+js/photowalk.js              Photo walk screen, seed-bag scan, DryCard check, photo sharing and export
+js/photos.js                 photo protocol, metadata, on-phone storage (IndexedDB), zip export
+js/camera.js                 guided live camera with outlines and last-photo overlay
+js/seedscan.js               text recognition and variety matching for seed bags
+js/varieties-gh.js           Ghana's released maize varieties (to be checked with CSIR and MoFA)
 sw.js, manifest.webmanifest  offline install
-test/                        engine tests (node --test test/engine.test.mjs), UI smoke test (Playwright)
+test/                        unit tests (npm test), UI smoke tests (Playwright: ui-smoke.cjs, photo-smoke.cjs)
 ```
+
+## Photo walk and seed-bag scanning
+
+Phase 0 of the computer vision plan: no AI model yet, but every photo is taken the same way and labelled, so a tassel and silk model can be trained on them later.
+
+- **Photo spot.** Each field gets a fixed spot (GPS plus a mark such as "the mango tree"). Each walk checks the distance to it, allowing for GPS error.
+- **Guided shots.** Whole plant, top of plant (tassel), ear and silks (3 plants) and broken cob, suggested by the estimated growth stage. The camera shows an outline and, faintly, last week's photo of the same shot. If the live camera can't start, the phone's camera app is used.
+- **Labels.** Each photo stores the date and time, GPS, distance from the spot, days after sowing, season (Ghana major, minor or northern main season), variety, seed lot, the engine's estimated stage (marked as an estimate) and the farmer's answer to one question after the shot. Answers like "half the plants show silks" offer to add the record.
+- **Storage.** Photos are 1280 px JPEGs in IndexedDB on the phone, with EXIF removed. Nothing is uploaded. `UPLOAD_OPEN` in `js/photos.js` stays `false` until HarvestDay is registered with Ghana's Data Protection Commission and a server exists; the consent text is in the same file. Farmers can mark any photo private, delete it, or save a zip (photos plus `photos.csv`, field names and notes left out, positions rounded to about 1 km) to give to an extension officer.
+- **DryCard.** A guided DryCard or salt test after harvest, recorded as a "Grain dry test" record. Moisture is never judged from a photo.
+- **Seed bag.** Photograph the bag; the text is read on the phone and matched to Ghana's varieties, allowing for common misreadings (0 for O, 5 for S, the Twi spelling Obaatanpa). It also picks up the lot number and any maturity printed on the bag. If no name matches, the farmer types it and gets suggestions. "Seed from my own harvest" is its own choice.
+
+Text recognition in the Android app needs the ML Kit plugin, which is not installed yet:
+
+```bash
+npm install --save-exact @pantrist/capacitor-plugin-ml-kit-text-recognition@8.1.1 @capacitor/filesystem@8.1.5 @capacitor/share@8.0.3
+npx cap sync
+```
+
+(The last two let the app save the photo zip.) Until then the app falls back to typing the name. iOS has no reader yet: the ML Kit plugins need CocoaPods and this project uses Swift Package Manager, so the plan is a small Apple Vision plugin. In a browser the reader is Tesseract.js, downloaded the first time it is used.
 
 ## Not in Phase 1 yet
 
-SMS/USSD delivery (the app offers a copyable SMS text), extension-officer multi-farm view, the photo stage model (photos are saved now to build a training set), local-language voice, satellite check, partner dashboard.
+SMS/USSD delivery (the app offers a copyable SMS text), extension-officer multi-farm view, the photo stage model (the photo walk collects its training set now), local-language voice, satellite check, partner dashboard.
