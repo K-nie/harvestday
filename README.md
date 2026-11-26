@@ -36,6 +36,19 @@ npm run cap:sync      # copies the web app into www/ and into both native projec
 
 App id: `org.harvestday.app` (change it in `capacitor.config.json` before the first store upload; it can't change afterwards). Location and camera permission texts are in `android/app/src/main/AndroidManifest.xml` and `ios/App/App/Info.plist`.
 
+## Extension officer mode
+
+For agricultural extension agents who look after many farmers. Turn it on from the About sheet (or "I am an extension officer" on the first screen). The bottom bar becomes **Farms**, **Visits**, **Map** and **Messages**.
+
+- **Register farmers and fields** on their behalf, with consent, phone number, community, message language and phone type (basic phones get SMS only).
+- **Farms**: one list, filtered by harvest soon, flowering heat or drought risk, visits overdue, or all, with search. Forecasts for every field are worked out in the background; fields within about 11 km share one weather download (`loadWeather(field, { shared: true })`).
+- **Visits**: a visit is due every 3 weeks, when flowering starts and in the week before maturity. A visit records a GPS check against the field, the stage seen (which feeds the estimate like a farmer's own record), notes, advice and a photo.
+- **Map**: OpenStreetMap tiles when online, a plain grid offline; nearest-first list after "Where am I?".
+- **Messages**: reminder templates in English and draft Twi, filled in for each farmer and opened in the phone's SMS app. The app cannot send SMS by itself (Google Play allows that only for the default messaging app); automatic sending needs the planned server.
+- **Export and backup**: CSV for farms and visits, and a full backup file that restores on another phone. Shared through the system share sheet in the apps (`@capacitor/filesystem`, `@capacitor/share`).
+
+Everything is stored in IndexedDB on the phone (`js/idb.js`, `js/store.js`). Logic is in `js/officer.js` (tested in `test/officer.test.mjs`), screens in `js/officer-ui.js`. Design: phase 2 adds sign-in, sync and gateway SMS; phase 3 a district web dashboard and USSD.
+
 ## Version numbers
 
 The version updates itself as work is committed. `npm run build:web` (also run by `cap:sync` and CI) reads major and minor from `package.json` and adds the git commit count: `0.2` plus 14 commits gives **0.2.14**, build **14**. `scripts/version.mjs` stamps that into the web app (About sheet), Android (`versionName`/`versionCode`) and iOS (`MARKETING_VERSION`/`CURRENT_PROJECT_VERSION`). Raise major or minor in `package.json` for a milestone release. CI checks out full history so the count is right.
