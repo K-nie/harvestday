@@ -7,6 +7,7 @@
 // CHIRPS rainfall has no browser API; it comes in with the Phase 2 server.
 import { addDays, awcFromTexture } from './engine.js';
 import { simulatedWeather } from './simulate.js';
+import * as IDB from './idb.js';
 
 const OM_FORECAST = 'https://api.open-meteo.com/v1/forecast';
 const OM_ARCHIVE = 'https://archive-api.open-meteo.com/v1/archive';
@@ -90,18 +91,33 @@ async function fetchSoil(lat, lon) {
   return { clay: r2(clay), sand: r2(sand), som: r2(som), awc: Math.round(awcFromTexture(sand, clay, som)), src: 'ISRIC SoilGrids' };
 }
 
-function cacheGet(key) {
-  try { const v = localStorage.getItem(CACHE_KEY + key); return v ? JSON.parse(v) : null; } catch { return null; }
+// Weather is cached in IndexedDB when it is there (a season of history for one
+// place is a few hundred kB, too much for localStorage once there are many places),
+// and in localStorage otherwise.
+async function cacheGet(key) {
+  const v = await IDB.get(CACHE_KEY + key);
+  if (v) return v;
+  try { const l = localStorage.getItem(CACHE_KEY + key); return l ? JSON.parse(l) : null; } catch { return null; }
 }
-function cacheSet(key, val) {
+async function cacheSet(key, val) {
+  try { await IDB.set(CACHE_KEY + key, val); try { localStorage.removeItem(CACHE_KEY + key); } catch { /* */ } return; } catch { /* no IndexedDB */ }
   try { localStorage.setItem(CACHE_KEY + key, JSON.stringify(val)); } catch { /* storage full or blocked */ }
 }
 
+// Weather grid for many farms: fields in the same cell of about 11 km (0.1 degree)
+// share one download, which keeps data costs down for an extension officer.
+// ERA5 is on a 0.25 degree grid, so this loses almost nothing.
+export const gridPoint = (field, step = 0.1) => ({ lat: Math.round(+field.lat / step) * step, lon: Math.round(+field.lon / step) * step });
+
 // Returns { daily, soil, today, sources, fetchedAt, offline, simulated, warnings }
-export async function loadWeather(field, { force = false, allowSimulated = true } = {}) {
-  const lat = (+field.lat).toFixed(3), lon = (+field.lon).toFixed(3);
-  const key = `${lat},${lon},${field.sowing}`;
-  const cached = cacheGet(key);
+// With { shared: true } the weather comes from the field's grid cell and is cached
+// for every field there sown in the same year.
+export async function loadWeather(field, { force = false, allowSimulated = true, shared = false } = {}) {
+  const pt = shared ? gridPoint(field) : field;
+  const lat = (+pt.lat).toFixed(shared ? 1 : 3), lon = (+pt.lon).toFixed(shared ? 1 : 3);
+  const sowYear = String(field.sowing).slice(0, 4);
+  const key = shared ? `g${lat},${lon},${sowYear}` : `${lat},${lon},${field.sowing}`;
+  const cached = await cacheGet(key);
   const fresh = cached && !cached.simulated && (Date.now() - cached.fetchedAt) / 3.6e6 < MAX_AGE_H;
   if (fresh && !force) return { ...cached, offline: false, fromCache: true };
 
@@ -111,7 +127,9 @@ export async function loadWeather(field, { force = false, allowSimulated = true 
     const fc = await fetchForecast(lat, lon);
     const today = fc.today;
     const histEnd = addDays(today, -7);
-    const earliest = field.sowing < today ? field.sowing : today;
+    // shared weather starts on 1 January so it serves any sowing date in that year
+    const sow = shared ? `${sowYear}-01-01` : field.sowing;
+    const earliest = sow < today ? sow : today;
     // 11 past years, plus room for a season of up to 330 days
     const histStart = `${+earliest.slice(0, 4) - 11}${earliest.slice(4)}`;
     let hist, basis = 'era5';
@@ -126,7 +144,7 @@ export async function loadWeather(field, { force = false, allowSimulated = true 
     try { soil = await fetchSoil(lat, lon); sources.push('ISRIC SoilGrids'); }
     catch (e) { soil = { awc: 140, src: 'default loam' }; warnings.push(`Soil data unavailable (${e.message}); assuming a loam soil.`); }
     const out = { daily, soil, today, elevation: fc.elevation, basis, sources, warnings, fetchedAt: Date.now(), simulated: false };
-    cacheSet(key, out);
+    await cacheSet(key, out);
     return { ...out, offline: false };
   } catch (e) {
     if (cached) return { ...cached, offline: !cached.simulated, error: e.message };

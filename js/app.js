@@ -8,6 +8,7 @@ import { BUILD } from './version.js';
 import { DEVELOPER, COPYRIGHT_HOLDER, COPYRIGHT_FROM } from './credits.js';
 import * as Walk from './photowalk.js';
 import * as Photos from './photos.js';
+import { createOfficer, OFFICER_ROUTES } from './officer-ui.js';
 
 export const APP_NAME = 'HarvestDay';
 
@@ -32,18 +33,20 @@ const LOG_TYPES = {
   drycard: ['Grain dry test', 'DryCard or salt test'],
 };
 
-let state = Store.load();
+let state = await Store.init();
 const ctx = { siteBias: null, wx: null, est: null, risk: null, harvest: null, advice: null, error: null, loading: false, chat: [] };
 
 function active() { return state.fields.find((f) => f.id === state.activeId) || state.fields[0] || null; }
-function persist() { if (!Store.save(state)) toast('Could not save on this phone. Storage may be full.'); }
+const saveFailed = () => toast('Could not save on this phone. Storage may be full.');
+function persist() { if (!Store.save(state, saveFailed)) saveFailed(); }
+const route = () => location.hash.slice(1) || (officer.on() ? 'farms' : 'home');
 
 // ---------- computing ----------
 async function refresh({ force = false } = {}) {
   const f = active();
   if (!f) { render(); return; }
   ctx.loading = true; ctx.error = null; render();
-  try { ctx.wx = await loadWeather(f, { force }); compute(); }
+  try { ctx.wx = await loadWeather(f, { force, shared: officer.on() }); compute(); }
   catch (e) { ctx.error = e.message; }
   ctx.loading = false;
   render();
@@ -68,6 +71,7 @@ function compute() {
     ctx.risk = E.floweringRisk(ctx.est, { awc: ctx.wx.soil?.awc });
     ctx.harvest = E.harvestWindow(ctx.est);
     ctx.error = null;
+    officer.afterCompute(f, ctx);
   } catch (e) { ctx.est = null; ctx.error = e.message; }
   ctx.advice = null;
 }
@@ -90,23 +94,38 @@ function paintScene(f, short) {
   el.append(paintField(Math.min(innerWidth, 640), 560, { dpr: Math.min(2, devicePixelRatio || 1) }));
 }
 
+const FARMER_NAV = document.querySelector('.tabs').innerHTML;
 function render() {
-  const route = location.hash.slice(1) || 'home';
-  const tab = route === 'photos' ? 'log' : route;
-  document.querySelectorAll('.tabs a').forEach((a) => {
+  const r = route();
+  const off = officer.on();
+  const nav = document.querySelector('.tabs');
+  if (nav.dataset.mode !== (off ? 'officer' : 'farmer')) { nav.innerHTML = off ? officer.navHtml() : FARMER_NAV; nav.dataset.mode = off ? 'officer' : 'farmer'; }
+  const tab = off && !OFFICER_ROUTES.includes(r) ? 'farms' : r === 'photos' ? 'log' : r;
+  nav.querySelectorAll('a').forEach((a) => {
     if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
+  if (off && OFFICER_ROUTES.includes(r)) {
+    const o = state.officer;
+    $('#fs-name').textContent = o.name || 'Extension officer';
+    $('#field-switch').setAttribute('aria-label', `Officer: ${o.name || ''}. Officer details`);
+    $('#place').textContent = [o.area, o.district].filter(Boolean).join(', ') || 'Extension officer';
+    paintScene(null, true);
+    officer.renderRoute(r);
+    return;
+  }
   const f = active();
-  $('#fs-name').textContent = f ? (f.name.trim() || 'My field') : 'Add a field';
+  const fa = off ? officer.farmerOf(f) : null;
+  $('#fs-name').textContent = f ? (fa ? `${fa.name}: ${f.name.trim() || 'field'}` : (f.name.trim() || 'My field')) : 'Add a field';
   $('#field-switch').setAttribute('aria-label', f ? `Field: ${f.name}. Choose or add a field` : 'Add a field');
   $('#place').textContent = f ? (f.place || reverseLabel(f.lat, f.lon)) : 'No field yet';
-  paintScene(f, route !== 'home');
+  paintScene(f, r !== 'home');
   const v = $('#view');
-  if (!f) { v.innerHTML = viewWelcome(); bindWelcome(); return; }
+  if (!f || (off && f.example && !state.fields.some((x) => !x.example))) { if (off) { location.hash = '#farms'; return; } v.innerHTML = viewWelcome(); bindWelcome(); return; }
   const views = { home: viewHome, log: viewLog, plan: viewPlan, ask: viewAsk, photos: Walk.viewPhotos };
-  v.innerHTML = `<div class="wrap">${notices()}${(views[route] || viewHome)(f)}</div>`;
+  v.innerHTML = `<div class="wrap">${off ? officer.fieldBar(f) : ''}${notices()}${(views[r] || viewHome)(f)}</div>`;
   bindCommon(f);
-  binders[route]?.(f);
+  if (off) officer.bindFieldBar(f);
+  binders[r]?.(f);
 }
 
 function ago(t) {
@@ -428,6 +447,7 @@ function viewWelcome() {
     <p class="muted">Add a field with its location and sowing date. ${APP_NAME} gets the weather and soil for that spot and gives you a maturity range, a harvest window and heat or drought alerts at flowering.</p>
     <button class="btn lime" data-act="new-field">Add my field</button>
     <button class="btn" data-act="demo">See an example first</button>
+    <button class="btn" data-act="officer">I am an extension officer</button>
   </div>`;
 }
 
@@ -437,17 +457,22 @@ function bindWelcome() {
     state.fields.push(f); state.activeId = f.id; persist(); refresh();
   };
   $('#view').querySelector('[data-act="new-field"]').onclick = () => openFieldForm();
+  $('#view').querySelector('[data-act="officer"]').onclick = () => officer.openSetup();
 }
 
-function openFieldForm(existing) {
-  const f = existing || { name: '', lat: '', lon: '', sowing: localToday(), cls: 'unknown', variety: '' };
+// In officer mode a new field belongs to a farmer (opts.farmerId) and also records its size.
+function openFieldForm(existing, { farmerId } = {}) {
+  const off = officer.on();
+  const owner = off ? (state.farmers || []).find((x) => x.id === (farmerId || existing?.farmerId)) : null;
+  const f = existing || { name: owner && !(state.fields.some((x) => x.farmerId === owner.id)) ? 'Main field' : '', lat: '', lon: '', sowing: localToday(), cls: 'unknown', variety: '' };
   const OTHER_COUNTRIES = E.VARIETIES.filter((v) => !Walk.byName(v.name));
   const known = f.variety === Walk.SAVED_SEED || Walk.GH_VARIETIES.some((v) => v.name === f.variety) || OTHER_COUNTRIES.some((v) => v.name === f.variety);
   let bag = null; // a seed-bag scan waiting to be saved with the field
-  openSheet(`<h2>${existing ? 'Edit field' : 'Add a field'}</h2>
+  openSheet(`<h2>${existing ? 'Edit field' : owner ? `Add ${esc(owner.name.split(/\s+/)[0])}'s field` : 'Add a field'}</h2>
+  ${!existing && owner ? '<p>Stand in the field and tap Use my location.</p>' : ''}
   <form id="field-form">
     <label class="field" for="ff-name"><span>Field name</span><input id="ff-name" name="name" value="${esc(f.name)}" required maxlength="40" placeholder="River plot"></label>
-    <div class="gps-row"><span class="muted small">Location</span><button type="button" class="btn sm" id="ff-gps">Use my location</button></div>
+    <div class="gps-row"><span class="muted small">Location</span><button type="button" class="btn ${off && !existing ? 'lime' : 'sm'}" id="ff-gps">Use my location</button></div>
     <p class="hint gps-note" id="ff-gps-note" role="status" hidden></p>
     <div class="two">
       <label class="field" for="ff-lat"><span>Latitude</span><input id="ff-lat" name="lat" value="${esc(f.lat)}" inputmode="decimal" required pattern="-?\\d+(\\.\\d+)?"></label>
@@ -455,6 +480,7 @@ function openFieldForm(existing) {
     </div>
     <label class="field" for="ff-elev"><span>Height above sea level, m <span class="hint" style="text-transform:none;letter-spacing:0">optional, from GPS or a map</span></span><input id="ff-elev" name="elev" value="${esc(f.elev ?? '')}" inputmode="numeric" pattern="\\d{1,4}" maxlength="4"></label>
     <label class="field" for="ff-place"><span>Place name <span class="hint" style="text-transform:none;letter-spacing:0">optional</span></span><input id="ff-place" name="place" value="${esc(f.place || '')}" maxlength="40"></label>
+    ${off ? `<label class="field" for="ff-acres"><span>Size in acres <span class="hint" style="text-transform:none;letter-spacing:0">optional</span></span><input id="ff-acres" name="acres" value="${esc(f.acres ?? '')}" inputmode="decimal" pattern="\\d{1,4}(\\.\\d{1,2})?" maxlength="7"></label>` : ''}
     <label class="field" for="ff-sow"><span>Sowing date</span><input type="date" id="ff-sow" name="sowing" value="${esc(f.sowing)}" required><span class="hint">A future date gives you a plan.</span></label>
     <div class="field"><span>Variety</span>
       <button type="button" class="btn" id="ff-scan">${I.cam}Scan the seed bag</button>
@@ -550,20 +576,30 @@ function openFieldForm(existing) {
     const elev = form.elev.value.trim() === '' ? null : Math.round(+form.elev.value);
     if (elev != null && !(elev >= 0 && elev <= 5000)) return toast('Height must be between 0 and 5,000 m.');
     const data = { name: form.name.value.trim(), lat, lon, elev, place: form.place.value.trim(), sowing: form.sowing.value, cls: form.cls.value, variety };
+    if (form.acres) data.acres = form.acres.value.trim() === '' ? undefined : +form.acres.value;
     if (bag) data.seedBag = { variety: bag.variety, lot: bag.lot, matched: bag.variety && bag.variety === variety ? 'scan' : 'typed', score: bag.score, reader: bag.reader, scannedAt: bag.scannedAt };
     let target = existing;
     if (existing) Object.assign(existing, data, { example: false });
-    else { target = { id: Store.uid(), logs: [], ...data }; state.fields.push(target); state.activeId = target.id; }
+    else {
+      target = { id: Store.uid(), logs: [], ...data, created: localToday() };
+      if (owner) target.farmerId = owner.id;
+      state.fields.push(target); state.activeId = target.id;
+    }
     if (bag?.blob) Walk.keepBagPhoto(target, bag.blob).then((id) => { if (id && target.seedBag) { target.seedBag.photoId = id; persist(); } });
     persist(); ctx.est = null; ctx.chat = [];
-    closeSheet().then(() => { if (location.hash && location.hash !== '#home') location.hash = '#home'; refresh(); });
+    if (off && !existing) {
+      closeSheet().then(() => { if (location.hash !== '#farms') location.hash = '#farms'; else render(); toast(`Saved. ${owner ? `${owner.name.split(/\s+/)[0]}'s` : 'The'} forecast is on its way.`); officer.summarizeAll(); });
+      return;
+    }
+    closeSheet().then(() => { if (!off && location.hash && location.hash !== '#home') location.hash = '#home'; refresh(); });
   };
   if (existing) $('#ff-del').onclick = (e) => {
     const b = e.currentTarget;
     if (b.dataset.armed) {
       state.fields = state.fields.filter((x) => x.id !== existing.id);
       Photos.removeField(existing.id).catch(() => { /* nothing stored */ });
-      state.activeId = state.fields[0]?.id || null; persist(); closeSheet(); ctx.est = null; refresh();
+      state.activeId = state.fields[0]?.id || null; persist(); ctx.est = null;
+      closeSheet().then(() => { if (officer.on()) location.hash = '#farms'; refresh(); });
     } else { b.dataset.armed = '1'; b.textContent = 'Tap again to delete it and its records'; }
   };
 }
@@ -597,8 +633,10 @@ function openAbout() {
   <p>The "likely" range holds 8 in 10 outcomes. The "almost certainly" range is set so that in tests it held the true date 98 times in 100. It is wider, and it narrows most when you log silking and the kernel milk line.</p>
   <p>Weather after today is uncertain. ${APP_NAME} uses the 16-day forecast, trusting it less after the first week, then runs the rest of the season with each of the last ${ctx.est?.nYears || 10} years' weather. Dry soil delays silking and speeds up grain fill, and frost ends it. The range covers 8 in 10 of those outcomes.</p>
   <p class="small muted">Data: Open-Meteo forecast and historical reanalysis (ERA5), NASA POWER as a backup, ISRIC SoilGrids for soil texture. Starting values for each maturity class are fitted to public maize variety trials from Ethiopia and Nigeria. Everything you log stays on this phone unless you turn on sharing of warmth corrections in Your fields.</p>
+  ${officer.aboutBlock()}
   ${creditsBlock()}
   <button class="btn" data-close>Close</button>`);
+  $('#sheet').querySelectorAll('[data-o="setup"]').forEach((b) => b.onclick = () => officer.openSetup());
 }
 
 function creditsBlock() {
@@ -745,6 +783,48 @@ function toast(msg, { action, onAction, ms = 4000 } = {}) {
   clearTimeout(toastT); toastT = setTimeout(() => t.remove(), ms);
 }
 
+// ---------- files ----------
+// Shares the file where the phone can (Android and iOS share sheet: WhatsApp, Drive,
+// email), otherwise downloads it. Resolves true once handed over.
+async function saveFile(name, text, type) {
+  const C = globalThis.Capacitor;
+  const FS = C?.isNativePlatform?.() && C.Plugins?.Filesystem, SH = C?.Plugins?.Share;
+  try {
+    if (FS && SH) {
+      const r = await FS.writeFile({ path: name, data: text, directory: 'CACHE', encoding: 'utf8' });
+      await SH.share({ title: name, files: [r.uri], dialogTitle: `Share ${name}` });
+      return true;
+    }
+    const file = new File([text], name, { type });
+    if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: name }); return true; }
+    const url = URL.createObjectURL(file);
+    const a = Object.assign(document.createElement('a'), { href: url, download: name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    toast(`Saved ${name} to your downloads.`);
+    return true;
+  } catch (e) {
+    if (e?.name === 'AbortError' || /cancel/i.test(e?.message || '')) return false;
+    toast('Could not save the file on this phone.');
+    return false;
+  }
+}
+
+function openField(id) {
+  if (!state.fields.some((x) => x.id === id)) return;
+  if (state.activeId !== id) { state.activeId = id; ctx.est = null; ctx.wx = null; ctx.chat = []; persist(); }
+  if (location.hash !== '#home') location.hash = '#home';
+  refresh();
+}
+
+const officer = createOfficer({
+  APP_NAME, LOG_TYPES, HELP, esc, fmt, fmtRange, toast, openSheet, closeSheet, localToday, thumbnail, saveFile, openField,
+  state: () => state, persist, render, refresh, route, uid: Store.uid,
+  openFieldForm: (ex, opts) => openFieldForm(ex, opts),
+  recompute: () => { compute(); render(); },
+  replaceState: (s) => { state = s; ctx.est = null; ctx.wx = null; ctx.chat = []; officer.resetMap(); persist(); },
+});
+
 // ---------- boot ----------
 Walk.init({
   $, esc, fmt, toast, openSheet, closeSheet, persist, render, localToday, ctx, addRecord,
@@ -754,16 +834,19 @@ Walk.init({
 document.title = APP_NAME;
 $('#brand-name').textContent = APP_NAME;
 $('#about-btn').onclick = () => openAbout();
-$('#field-switch').onclick = () => (state.fields.length ? openFieldList() : openFieldForm());
+$('#field-switch').onclick = () => {
+  if (officer.on()) { if (OFFICER_ROUTES.includes(route())) officer.openSetup(); else location.hash = '#farms'; return; }
+  if (state.fields.length) openFieldList(); else openFieldForm();
+};
 $('#sheet-backdrop').onclick = closeSheet;
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
 window.addEventListener('hashchange', () => { document.querySelector('.toast')?.remove(); render(); window.scrollTo(0, 0); });
-window.addEventListener('online', () => refresh());
+window.addEventListener('online', () => { if (officer.on()) officer.summarizeAll(); if (!officer.on() || !OFFICER_ROUTES.includes(route())) refresh(); });
 window.addEventListener('offline', render);
 
 // First run opens on the welcome screen. An example field saved by an older build is swapped for the current one.
 { const i = state.fields.findIndex((x) => x.id === 'demo' && x.example); if (i >= 0 && state.fields[i].place !== Store.demoField(localToday()).place) { state.fields[i] = Store.demoField(localToday()); persist(); } }
-refresh();
+if (officer.on() && OFFICER_ROUTES.includes(route())) render(); else refresh();
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch(() => { /* not available here */ });
