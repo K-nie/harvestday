@@ -42,7 +42,9 @@ The version updates itself as work is committed. `npm run build:web` (also run b
 
 ## Copyright
 
-Developed by Benjamin Narh-Madey. © 2026 Benjamin Narh-Madey. All rights reserved. The credit shown in the app lives in `js/credits.js`.
+HarvestDay is developed by **Benjamin Narh-Madey**.
+
+© 2026 Benjamin Narh-Madey. All rights reserved. This is proprietary software; see [LICENSE](LICENSE). The credit shown in the app's About sheet lives in `js/credits.js`.
 
 ## How the estimate works
 
