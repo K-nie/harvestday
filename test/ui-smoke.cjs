@@ -48,7 +48,7 @@ const shot0 = (p, file) => p.screenshot({ path: file });
   await shot('4-ask');
   await p.goto('http://localhost:8123/#home'); await p.waitForSelector('.big'); await p.click('#field-switch'); await p.click('#sheet [data-act=new-field]');
   await p.waitForSelector('#field-form'); await p.screenshot({ path: `${OUT}/5-add-field.png` });
-  await p.fill('#ff-name', 'Test'); await p.fill('#ff-lat', '-14.98'); await p.fill('#ff-lon', '28.38'); await p.fill('#ff-sow', today);
+  await p.fill('#ff-name', 'Test'); await p.fill('#ff-find', 'Techi'); await p.click('#ff-hits [data-hit]'); console.log('picked:', (await p.textContent('#ff-picked')).trim()); await p.fill('#ff-sow', today);
   await p.check('input[name=cls][value=medium]', { force: true }); await p.click('#field-form button[type=submit]');
   await p.waitForSelector('.big', { timeout: 20000 }); await p.waitForTimeout(300);
   console.log('new field:', (await p.textContent('main')).replace(/\s+/g, ' ').slice(0, 300));

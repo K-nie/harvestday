@@ -85,7 +85,7 @@ The class values were fitted to the CIMMYT TAMASA Ethiopia 2016 phenology trials
 | Backup history | [NASA POWER](https://power.larc.nasa.gov/docs/services/api/) daily, agroclimatology |
 | Soil texture → water holding | [ISRIC SoilGrids v2](https://rest.isric.org) |
 
-CHIRPS rainfall has no browser API, so it comes with the Phase 2 server. Weather is cached on the phone for offline use. If the services can't be reached and nothing is cached, the app shows **simulated** weather with a clear banner, so it still demonstrates the flow.
+CHIRPS rainfall has no browser API, so it comes with the Phase 2 server. Weather is cached on the phone for offline use. Weather saved for a place also serves the field after its sowing date is edited offline. If the services can't be reached and nothing is saved for that place, a farmer's field shows a "needs the internet once" message and no dates; the dates appear by themselves when the phone is back online. Simulated weather is used only for the example field and for the test build (which sets `globalThis.HARVESTDAY_DEMO = true`), always with a clear banner.
 
 ## Files
 
@@ -95,7 +95,8 @@ brand/                       logo (mother farming with a maize cob), app icon, l
 js/app.js                    UI: Home, Log, Plan, Ask, field setup
 js/engine.js                 estimation engine (pure functions)
 js/data.js                   API calls and offline cache
-js/simulate.js               simulated weather fallback
+js/simulate.js               simulated weather (example field and test build only)
+js/places-gh.js              Ghana towns for picking a field's place offline, plus online village search
 js/store.js                  fields and logs on the device
 js/learn.js                  learns each field's warmth correction; opt-in sharing queue
 js/photowalk.js              Photo walk screen, seed-bag scan, DryCard check, photo sharing and export

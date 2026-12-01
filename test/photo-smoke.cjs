@@ -132,7 +132,7 @@ const WIDTH = +(process.argv[3] || 390);
 
   // export: example field photos are left out, so add a real field and photograph it
   await p.click('#field-switch'); await p.click('#sheet [data-act=new-field]'); await p.waitForSelector('#field-form');
-  await p.fill('#ff-name', 'River plot'); await p.fill('#ff-lat', '7.4'); await p.fill('#ff-lon', '-1.37'); await p.fill('#ff-sow', new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10));
+  await p.fill('#ff-name', 'River plot'); await p.click('#ff-hand summary'); await p.fill('#ff-lat', '7.4'); await p.fill('#ff-lon', '-1.37'); await p.fill('#ff-sow', new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10));
   await p.click('#field-form button[type=submit]'); await p.waitForSelector('#sheet', { state: 'hidden' });
   await p.goto('http://localhost:8123/#photos'); await p.waitForSelector('#gallery');
   await p.click('[data-take=plant]'); await snap();

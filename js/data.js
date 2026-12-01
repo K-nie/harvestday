@@ -109,14 +109,33 @@ async function cacheSet(key, val) {
 // ERA5 is on a 0.25 degree grid, so this loses almost nothing.
 export const gridPoint = (field, step = 0.1) => ({ lat: Math.round(+field.lat / step) * step, lon: Math.round(+field.lon / step) * step });
 
+// Simulated weather is only for the test build (it sets globalThis.HARVESTDAY_DEMO)
+// and the example field. A farmer's own field never gets dates from made-up weather.
+export const DEMO_BUILD = () => !!globalThis.HARVESTDAY_DEMO;
+
+// The error loadWeather throws when there is no internet and nothing saved for this place.
+export const NO_WEATHER = 'no-weather';
+
+// Weather saved for the same spot under another sowing date (for example after the
+// sowing date was edited offline). Its history reaches 11 years back, so it serves
+// any sowing date it covers.
+async function cachedForPlace(placeKey, sowing) {
+  const k = await cacheGet(placeKey);
+  const c = k ? await cacheGet(k) : null;
+  if (!c || c.simulated) return null;
+  const first = Object.keys(c.daily || {}).sort()[0];
+  return first && first <= sowing ? c : null;
+}
+
 // Returns { daily, soil, today, sources, fetchedAt, offline, simulated, warnings }
 // With { shared: true } the weather comes from the field's grid cell and is cached
 // for every field there sown in the same year.
-export async function loadWeather(field, { force = false, allowSimulated = true, shared = false } = {}) {
+export async function loadWeather(field, { force = false, allowSimulated = DEMO_BUILD(), shared = false } = {}) {
   const pt = shared ? gridPoint(field) : field;
   const lat = (+pt.lat).toFixed(shared ? 1 : 3), lon = (+pt.lon).toFixed(shared ? 1 : 3);
   const sowYear = String(field.sowing).slice(0, 4);
   const key = shared ? `g${lat},${lon},${sowYear}` : `${lat},${lon},${field.sowing}`;
+  const placeKey = `loc:${shared ? 'g' : ''}${lat},${lon}`;
   const cached = await cacheGet(key);
   const fresh = cached && !cached.simulated && (Date.now() - cached.fetchedAt) / 3.6e6 < MAX_AGE_H;
   if (fresh && !force) return { ...cached, offline: false, fromCache: true };
@@ -145,10 +164,12 @@ export async function loadWeather(field, { force = false, allowSimulated = true,
     catch (e) { soil = { awc: 140, src: 'default loam' }; warnings.push(`Soil data unavailable (${e.message}); assuming a loam soil.`); }
     const out = { daily, soil, today, elevation: fc.elevation, basis, sources, warnings, fetchedAt: Date.now(), simulated: false };
     await cacheSet(key, out);
+    await cacheSet(placeKey, key);
     return { ...out, offline: false };
   } catch (e) {
-    if (cached) return { ...cached, offline: !cached.simulated, error: e.message };
-    if (!allowSimulated) throw e;
+    const saved = cached && !cached.simulated ? cached : await cachedForPlace(placeKey, field.sowing);
+    if (saved) return { ...saved, offline: true, error: e.message };
+    if (!allowSimulated) throw Object.assign(new Error('No internet, and no weather saved for this place yet.'), { code: NO_WEATHER, cause: e });
     const today = new Date().toISOString().slice(0, 10);
     const sim = simulatedWeather({ lat: +lat, lon: +lon, today, sowing: field.sowing });
     return { ...sim, today, simulated: true, error: e.message, fetchedAt: Date.now(), sources: ['Simulated weather'], warnings: [] };
