@@ -36,7 +36,7 @@ p { margin: 0; }
 /* scene behind the top of every screen */
 .scene { position: absolute; inset: 0 0 auto 0; height: 560px; z-index: -1; overflow: hidden; margin-top: calc(-1 * env(safe-area-inset-top, 0px)); }
 .scene canvas, .scene img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.scene::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgb(14 34 22 / .25) 0%, rgb(14 34 22 / 0) 30%, rgb(14 34 22 / .15) 60%, var(--deep) 100%); }
+.scene::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgb(14 34 22 / .25) 0%, rgb(14 34 22 / 0) 25%, rgb(14 34 22 / .5) 50%, rgb(14 34 22 / .8) 75%, var(--deep) 100%); }
 .scene.short { height: 300px; }
 main { position: relative; z-index: 0; isolation: isolate; }
 
@@ -395,3 +395,43 @@ input[type="search"] { border-radius: 999px; background: var(--deep-2); }
 .msgs .msg { font-size: 15px; color: var(--ink); background: var(--glass); border-radius: 16px 16px 16px 4px; padding: 10px 12px; overflow-wrap: anywhere; }
 .msgs .btn { flex: none; align-self: center; }
 .tiles label:has(input[name="tpl"]) { min-height: 56px; }
+
+/* field setup: where is the field */
+.where { gap: 12px; }
+.where legend { margin-bottom: 4px; }
+.gps-big { min-height: 64px; font-size: 17px; }
+.gps-big svg { width: 22px; height: 22px; }
+.place-hits { display: grid; gap: 6px; margin-top: -6px; }
+.place-hits button { display: grid; grid-template-columns: 22px 1fr; gap: 10px; align-items: center; text-align: left; min-height: 52px; padding: 8px 14px; border-radius: 16px; border: 1px solid var(--glass-line); background: var(--glass-2); color: var(--ink); cursor: pointer; }
+.place-hits button svg, .place-picked svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.place-hits b, .place-picked b { font-weight: 500; display: block; }
+.place-hits small, .place-picked small { display: block; font-size: 14px; color: var(--ink-2); }
+.place-picked { display: grid; grid-template-columns: 22px 1fr; gap: 10px; align-items: start; padding: 12px 14px; border-radius: 16px; background: rgb(198 243 107 / .14); border: 1px solid rgb(198 243 107 / .5); }
+.place-picked svg { color: var(--lime); margin-top: 2px; }
+
+/* no weather yet */
+.waiting p { color: var(--ink); }
+.waiting .muted { color: var(--ink-2); }
+
+/* how sure the date is: three steps, with the full ranges one tap away */
+.stage-tile .pill { white-space: normal; line-height: 1.2; }
+.sure-steps { display: flex; align-items: center; gap: 5px; margin-top: 10px; font-size: 15px; color: var(--ink); }
+.sure-steps i { width: 22px; height: 8px; border-radius: 99px; background: rgb(255 255 255 / .22); }
+.sure-steps i.on { background: var(--lime); }
+.sure-steps span { margin-left: 6px; }
+details.sure { margin-top: 14px; border-radius: var(--r-sm); padding: 0 18px; }
+details.sure summary { min-height: 52px; display: flex; align-items: center; cursor: pointer; color: var(--lime); font-weight: 500; font-size: 16px; list-style: none; }
+details.sure summary::-webkit-details-marker { display: none; }
+details.sure summary::after { content: "▾"; margin-left: 8px; }
+details.sure[open] summary::after { content: "▴"; }
+.sure-body { display: grid; gap: 10px; padding-bottom: 16px; font-size: 15px; }
+.sure-body dl { margin: 0; display: grid; gap: 4px; }
+.sure-body dt { color: var(--ink-2); font-size: 14px; margin-top: 6px; }
+.sure-body dd { margin: 0; color: var(--ink); }
+.panel.waiting { background: var(--deep-2); -webkit-backdrop-filter: none; backdrop-filter: none; }
+
+/* text over the field picture: a soft shadow keeps it readable on a bright photo */
+.hero, .hero-sub { text-shadow: 0 1px 3px rgb(0 0 0 / .55); }
+.hero .pill, .hero .tag { text-shadow: none; }
+.hero-sub { display: grid; gap: 4px; }
+.hero-sub .hero-range { margin-top: 12px; }

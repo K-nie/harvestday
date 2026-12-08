@@ -1,8 +1,9 @@
 import * as E from './engine.js';
-import { loadWeather, reverseLabel } from './data.js';
+import { loadWeather, reverseLabel, DEMO_BUILD, NO_WEATHER } from './data.js';
 import * as Store from './store.js';
 import * as Learn from './learn.js';
 import * as Locate from './locate.js';
+import * as Places from './places-gh.js';
 import { paintField } from './scene.js';
 import { BUILD } from './version.js';
 import { DEVELOPER, COPYRIGHT_HOLDER, COPYRIGHT_FROM } from './credits.js';
@@ -34,7 +35,7 @@ const LOG_TYPES = {
 };
 
 let state = await Store.init();
-const ctx = { siteBias: null, wx: null, est: null, risk: null, harvest: null, advice: null, error: null, loading: false, chat: [] };
+const ctx = { siteBias: null, wx: null, est: null, risk: null, harvest: null, advice: null, error: null, errorCode: null, loading: false, chat: [] };
 
 function active() { return state.fields.find((f) => f.id === state.activeId) || state.fields[0] || null; }
 const saveFailed = () => toast('Could not save on this phone. Storage may be full.');
@@ -45,9 +46,14 @@ const route = () => location.hash.slice(1) || (officer.on() ? 'farms' : 'home');
 async function refresh({ force = false } = {}) {
   const f = active();
   if (!f) { render(); return; }
-  ctx.loading = true; ctx.error = null; render();
-  try { ctx.wx = await loadWeather(f, { force, shared: officer.on() }); compute(); }
-  catch (e) { ctx.error = e.message; }
+  ctx.loading = true; ctx.error = null; ctx.errorCode = null; render();
+  // made-up weather only ever for the example field or the test build
+  try { ctx.wx = await loadWeather(f, { force, shared: officer.on(), allowSimulated: !!f.example || DEMO_BUILD() }); compute(); }
+  catch (e) {
+    ctx.error = e.message; ctx.errorCode = e.code || null;
+    // a field moved or re-dated offline must not keep the dates of the old weather
+    if (e.code === NO_WEATHER) { ctx.wx = null; ctx.est = null; }
+  }
   ctx.loading = false;
   render();
 }
@@ -140,7 +146,7 @@ function notices() {
   const out = [];
   const f = active();
   if (ctx.wx?.simulated) out.push(['alert', `<span class="tag">Demo</span><span>Simulated weather: the weather services could not be reached.</span><button class="btn sm" data-act="retry">Try again</button>`]);
-  else if (!navigator.onLine || ctx.wx?.offline) out.push(['alert', `<span class="tag">Offline</span><span>Using weather saved ${ago(ctx.wx.fetchedAt)}.</span>`]);
+  else if (ctx.wx && (!navigator.onLine || ctx.wx.offline)) out.push(['alert', `<span class="tag">Offline</span><span>Using weather saved ${ago(ctx.wx.fetchedAt)}.</span>`]);
   if (f?.example) out.push(['', `<span><b>This is an example field.</b></span><button class="btn sm lime" data-act="new-field">Add my field</button>`]);
   for (const w of ctx.wx?.warnings || []) out.push(['', `<span>${esc(w)}</span>`]);
   return out.map(([cls, n]) => `<div class="notice glass ${cls}">${n}</div>`).join('');
@@ -155,6 +161,7 @@ const I = {
   ruler: '<svg viewBox="0 0 24 24"><path d="M4 16L16 4l4 4L8 20z"/><path d="M8 12l2 2M11 9l2 2M14 6l2 2"/></svg>',
   cal: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>',
   cam: '<svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+  pin: '<svg viewBox="0 0 24 24"><path d="M12 21s-6-5.6-6-11a6 6 0 0112 0c0 5.4-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/></svg>',
   rain: '<svg viewBox="0 0 24 24"><path d="M7 15a4 4 0 01.5-8 5 5 0 019.5 1.5A3.5 3.5 0 0117 15"/><path d="M9 18l-1 2M13 18l-1 2M17 18l-1 2"/></svg>',
 };
 
@@ -205,7 +212,7 @@ function ruler(est, harvest) {
     ${t >= 0 ? `<circle cx="${x(t).toFixed(1)}" cy="${yB + hB / 2}" r="8" fill="#f1f6ec"/><circle cx="${x(t).toFixed(1)}" cy="${yB + hB / 2}" r="3.5" fill="#0e2216"/><text class="strong" x="${Math.min(x1 - 26, Math.max(x0 + 26, x(t))).toFixed(1)}" y="${yB - 11}" text-anchor="middle">Today</text>` : ''}
     <rect x="${p10.toFixed(1)}" y="80" width="${Math.max(4, p90 - p10).toFixed(1)}" height="8" rx="4" fill="rgb(243 199 74 / .3)"/>
     <circle cx="${x(est.mat.p50).toFixed(1)}" cy="84" r="5.5" fill="#f3c74a"/>
-    <text x="${Math.min(x1 - 100, Math.max(x0 + 100, (p10 + p90) / 2)).toFixed(1)}" y="108" text-anchor="middle">Ready, 8 in 10 outcomes</text>
+    <text x="${Math.min(x1 - 100, Math.max(x0 + 100, (p10 + p90) / 2)).toFixed(1)}" y="108" text-anchor="middle">Grain fully formed</text>
   </svg>
   <div class="key"><span><i style="background:#7cc46a"></i>Growing</span><span><i style="background:#c6f36b"></i>Flowering</span><span><i style="background:#f3c74a"></i>Filling grain</span><span><i style="background:rgb(243 199 74 / .35)"></i>Drying</span></div>`;
 }
@@ -265,40 +272,76 @@ const NEXT_ROW = {
 
 // ---------- Home ----------
 function adviceRows(f) {
-  const { est, risk, harvest } = ctx;
+  const { est, risk } = ctx;
   const rows = [];
   if (risk.heatDays.length) rows.push({ cls: 'heat', icon: I.heat, t: `Water early on ${fmt(risk.heatDays[0].date)}`, s: `${Math.round(risk.heatDays.reduce((a, d) => Math.max(a, d.tmax), 0))}°C forecast while flowering`, href: '#ask', q: 'Is there a heat risk?' });
   if (risk.droughtDays.length) rows.push({ cls: 'heat', icon: I.drop, t: 'Soil drying at flowering', s: `From ${fmt(risk.droughtDays[0].date)}. Mulch or irrigate`, href: '#ask', q: 'Is there a heat risk?' });
   const nx = NEXT_ROW[nextRecord(f, est)];
   rows.push({ cls: 'lime', icon: I[nx.icon], t: nx.t, s: nx.s ?? `Expected from ${fmt(est.matDates.p10)}`, href: '#log' });
-  rows.push({ icon: I.basket, t: `Harvest ${fmtRange(harvest.start, harvest.end)}`, s: harvest.best ? `Driest days ${fmtRange(harvest.best.from, harvest.best.to)}` : 'Firms up near harvest', href: '#ask', q: 'When should I harvest?' });
   rows.push({ icon: I.cal, t: 'Plan next season', s: 'Best sowing dates here', href: '#plan' });
   return rows.slice(0, 4).map((r) => `<a class="advice-row ${r.cls || ''}" href="${r.href}" ${r.q ? `data-ask="${esc(r.q)}"` : ''}><span class="circle">${r.icon}</span><span><b>${esc(r.t)}</b><span class="sub">${esc(r.s)}</span></span><span class="chev">${I.chev}</span></a>`).join('');
 }
 
+// How sure the date is, as three steps a farmer can climb by logging.
+const SURE = {
+  Low: { n: 1, word: 'Rough guess', long: 'This is a rough guess from the weather and typical varieties. Each record you log makes it sharper; silks and the milk line help most.' },
+  Medium: { n: 2, word: 'Better', long: 'Your records have narrowed the date. Logging silks or the milk line will make it sharper still.' },
+  High: { n: 3, word: 'Sure', long: 'Your records from the field pin the date down well.' },
+};
+function sureSteps(est) {
+  const s = SURE[est.confidence] || SURE.Low;
+  return `<div class="sure-steps" role="img" aria-label="How sure: ${s.word}, step ${s.n} of 3">${[1, 2, 3].map((i) => `<i class="${i <= s.n ? 'on' : ''}"></i>`).join('')}<span>${s.word}</span></div>`;
+}
+
+// Shown instead of dates when there is no weather for the field yet.
+function waitingPanel() {
+  if (ctx.errorCode === NO_WEATHER) return `<div class="loading"><div class="glass panel waiting" role="status">
+    <div class="panel-title">Your field is saved</div>
+    <p>${APP_NAME} needs the internet once to get the weather for this field. The dates will appear by themselves when your phone has signal.</p>
+    <p class="muted small">You can still log what you see in the field. Nothing is lost.</p>
+    <div class="two"><button class="btn lime" data-act="retry">Try again</button><a class="btn" href="#log">Log a record</a></div></div></div>`;
+  return `<div class="loading"><div class="glass panel"><div class="panel-title">No estimate yet</div><p class="muted">${esc(ctx.error)}</p><button class="btn lime" data-act="retry">Try again</button></div></div>`;
+}
+
 function viewHome(f) {
   if (ctx.loading && !ctx.est) return `<div class="loading"><div class="glass"></div><div class="glass"></div><p class="muted small">Getting the weather for your field…</p></div>`;
-  if (ctx.error && !ctx.est) return `<div class="loading"><div class="glass panel"><div class="panel-title">No estimate yet</div><p class="muted">${esc(ctx.error)}</p><button class="btn lime" data-act="retry">Try again</button></div></div>`;
+  if (ctx.error && !ctx.est) return waitingPanel();
   const { est, risk, harvest } = ctx;
   if (!est) return '';
   const planned = est.todayIdx < 0;
-  const days = (iso) => E.diffDays(iso, f.sowing);
-  const [d, mon] = fmt(est.matDates.p50).split(' ');
-  const toHarvest = E.diffDays(harvest.start, est.today);
+  const harvested = f.logs.some((l) => l.type === 'harvest');
+  // One date leads: when the grain should be dry enough to harvest. The maturity
+  // (black layer) ranges are one tap away under "How sure is this?".
+  const [d, mon] = fmt(harvest.mid).split(' ');
+  const nx = nextRecord(f, est);
+  const sharper = { emergence: 'Log when the seedlings came up to make it sharper.', leaves: 'Count leaves to make it sharper.', silk: 'Log silks to make it sharper.', milkline: 'Log the milk line to make it sharper.' }[nx] || '';
   return `
   <section class="hero">
     <div>
-      <div class="hero-label">${f.example ? '<span class="tag">Example</span>' : ''}Ready around</div>
+      <div class="hero-label">${f.example ? '<span class="tag">Example</span>' : ''}${harvested ? 'Harvested' : 'Harvest from about'}</div>
       <div class="big">${d}<small>${mon}</small></div>
-      <p class="hero-range">Likely <b>${fmtRange(est.matDates.p10, est.matDates.p90)}${est.matLater ? ' or later' : ''}</b></p>
-      <p class="hero-range small">Almost certainly ${fmtRange(est.mat98Dates.from, est.mat98Dates.to)}${est.mat98Later ? ' or later' : ''}</p>
     </div>
     <div class="glass stage-tile">
       <div style="display:flex;justify-content:space-between;align-items:end">${plantSVG(est.stage)}<span class="code">${esc(est.stage.code)}</span></div>
       <div class="name">${esc(est.stage.name)}</div>
-      <div class="pills"><span class="pill">${planned ? 'Planned' : `Day ${est.todayIdx}`}</span><span class="pill">${days(est.matDates.p50)} days</span></div>
+      <div class="pills"><span class="pill">${planned ? 'Not sown yet' : `Day ${est.todayIdx} since sowing`}</span></div>
     </div>
   </section>
+  <div class="hero-sub">
+    <p class="hero-range">Could be <b>${harvest.spread} days</b> earlier or later. ${sharper}</p>
+    ${sureSteps(est)}
+  </div>
+  <details class="glass sure" id="sure">
+    <summary>How sure is this?</summary>
+    <div class="sure-body">
+      <p>${esc(SURE[est.confidence]?.long || '')}</p>
+      <dl>
+        <dt>Grain fully formed (black layer)</dt><dd>Likely ${fmtRange(est.matDates.p10, est.matDates.p90)}${est.matLater ? ' or later' : ''}. Almost certainly ${fmtRange(est.mat98Dates.from, est.mat98Dates.to)}${est.mat98Later ? ' or later' : ''}.</dd>
+        <dt>Dry enough to harvest</dt><dd>${fmtRange(harvest.start, harvest.end)}, about ${harvest.dryDownDays} days after the black layer.</dd>
+      </dl>
+      <p class="small muted">"Likely" holds 8 in 10 outcomes. "Almost certainly" held the true date 98 times in 100 in tests.</p>
+    </div>
+  </details>
 
   <div class="stack">
     <section class="glass panel" aria-labelledby="adv">
@@ -309,7 +352,6 @@ function viewHome(f) {
     <section class="glass panel" aria-labelledby="ssn">
       <div class="panel-head"><div class="panel-title" id="ssn">Season</div><span class="pill">${f.variety ? esc(f.variety) : f.cls in E.CLASSES ? `${E.CLASSES[f.cls].label} variety` : 'Variety unknown'}</span></div>
       ${ruler(est, harvest)}
-      <div class="conf"><span>Confidence</span><span class="conf-track"><i style="width:${Math.round(est.confScore * 100)}%"></i></span><span style="color:var(--ink)">${est.confidence}</span></div>
       <p class="why">${esc(est.reason)}</p>
       ${est.warnings.filter((w) => w.code !== 'log').map((w) => `<p class="why small" role="note">${esc(w.msg)}</p>`).join('')}
     </section>
@@ -317,7 +359,7 @@ function viewHome(f) {
     ${alertPanel(risk, est)}
 
     <section class="glass panel" aria-labelledby="hv">
-      <div class="harvest-top"><div class="panel-title" id="hv">Harvest window</div><div class="after">${toHarvest > 0 ? `Harvest after<b>${toHarvest} days</b>` : 'Harvest<b>now</b>'}</div></div>
+      <div class="harvest-top"><div class="panel-title" id="hv">Harvest window</div></div>
       <div class="big2">${fmt(harvest.start)} <small>to ${fmt(harvest.end)}</small></div>
       ${rainChart(harvest)}
       <p class="why">Allows about ${harvest.dryDownDays} days for the grain to dry in the field. ${harvest.best?.fcst ? 'Rain chances come from the forecast.' : 'Rain chances come from past years until the forecast reaches harvest.'}</p>
@@ -399,7 +441,7 @@ function viewLog(f) {
 
 // ---------- Plan ----------
 function viewPlan(f) {
-  if (!ctx.wx) return `<div class="loading"><div class="glass"></div></div>`;
+  if (!ctx.wx) return ctx.error && !ctx.loading ? waitingPanel() : `<div class="loading"><div class="glass"></div></div>`;
   let a;
   try { a = advice(); } catch (e) { return `<div class="page-head"><p>Could not work out planting advice: ${esc(e.message)}</p></div>`; }
   if (!a?.best) return `<div class="page-head"><p>Not enough weather history at this location for planting advice.</p></div>`;
@@ -469,17 +511,24 @@ function openFieldForm(existing, { farmerId } = {}) {
   const known = f.variety === Walk.SAVED_SEED || Walk.GH_VARIETIES.some((v) => v.name === f.variety) || OTHER_COUNTRIES.some((v) => v.name === f.variety);
   let bag = null; // a seed-bag scan waiting to be saved with the field
   openSheet(`<h2>${existing ? 'Edit field' : owner ? `Add ${esc(owner.name.split(/\s+/)[0])}'s field` : 'Add a field'}</h2>
-  ${!existing && owner ? '<p>Stand in the field and tap Use my location.</p>' : ''}
+  ${!existing && owner ? '<p>Stand in the field and tap the green location button.</p>' : ''}
   <form id="field-form">
-    <label class="field" for="ff-name"><span>Field name</span><input id="ff-name" name="name" value="${esc(f.name)}" required maxlength="40" placeholder="River plot"></label>
-    <div class="gps-row"><span class="muted small">Location</span><button type="button" class="btn ${off && !existing ? 'lime' : 'sm'}" id="ff-gps">Use my location</button></div>
-    <p class="hint gps-note" id="ff-gps-note" role="status" hidden></p>
-    <div class="two">
-      <label class="field" for="ff-lat"><span>Latitude</span><input id="ff-lat" name="lat" value="${esc(f.lat)}" inputmode="decimal" required pattern="-?\\d+(\\.\\d+)?"></label>
-      <label class="field" for="ff-lon"><span>Longitude</span><input id="ff-lon" name="lon" value="${esc(f.lon)}" inputmode="decimal" required pattern="-?\\d+(\\.\\d+)?"></label>
-    </div>
-    <label class="field" for="ff-elev"><span>Height above sea level, m <span class="hint" style="text-transform:none;letter-spacing:0">optional, from GPS or a map</span></span><input id="ff-elev" name="elev" value="${esc(f.elev ?? '')}" inputmode="numeric" pattern="\\d{1,4}" maxlength="4"></label>
-    <label class="field" for="ff-place"><span>Place name <span class="hint" style="text-transform:none;letter-spacing:0">optional</span></span><input id="ff-place" name="place" value="${esc(f.place || '')}" maxlength="40"></label>
+    <fieldset class="where"><legend>Where is the field?</legend>
+      <button type="button" class="btn lime gps-big" id="ff-gps">${I.pin}I'm at my field: use my location</button>
+      <p class="hint gps-note" id="ff-gps-note" role="status" hidden></p>
+      <label class="field" for="ff-find"><span>Or type the nearest town or village</span><input id="ff-find" autocomplete="off" placeholder="For example Ejura" maxlength="40"></label>
+      <div class="place-hits" id="ff-hits" role="list" hidden></div>
+      <p class="place-picked" id="ff-picked" role="status" ${f.lat !== '' && f.lat != null ? '' : 'hidden'}></p>
+      <details class="more" id="ff-hand"><summary>Enter coordinates by hand</summary>
+        <p class="hint">For extension officers with a GPS reader or a map.</p>
+        <div class="two">
+          <label class="field" for="ff-lat"><span>Latitude</span><input id="ff-lat" name="lat" value="${esc(f.lat)}" inputmode="decimal" pattern="-?\\d+(\\.\\d+)?"></label>
+          <label class="field" for="ff-lon"><span>Longitude</span><input id="ff-lon" name="lon" value="${esc(f.lon)}" inputmode="decimal" pattern="-?\\d+(\\.\\d+)?"></label>
+        </div>
+        <label class="field" for="ff-elev"><span>Height above sea level, m <span class="hint" style="text-transform:none;letter-spacing:0">optional</span></span><input id="ff-elev" name="elev" value="${esc(f.elev ?? '')}" inputmode="numeric" pattern="\\d{1,4}" maxlength="4"></label>
+        <label class="field" for="ff-place"><span>Place name</span><input id="ff-place" name="place" value="${esc(f.place || '')}" maxlength="40"></label>
+      </details>
+    </fieldset>
     ${off ? `<label class="field" for="ff-acres"><span>Size in acres <span class="hint" style="text-transform:none;letter-spacing:0">optional</span></span><input id="ff-acres" name="acres" value="${esc(f.acres ?? '')}" inputmode="decimal" pattern="\\d{1,4}(\\.\\d{1,2})?" maxlength="7"></label>` : ''}
     <label class="field" for="ff-sow"><span>Sowing date</span><input type="date" id="ff-sow" name="sowing" value="${esc(f.sowing)}" required><span class="hint">A future date gives you a plan.</span></label>
     <div class="field"><span>Variety</span>
@@ -498,6 +547,7 @@ function openFieldForm(existing, { farmerId } = {}) {
     <fieldset><legend>Maturity on the seed bag</legend>
       <div class="tiles five">${[['unknown', 'Not sure'], ['early', 'Early'], ['medium', 'Medium'], ['late', 'Late'], ['verylate', 'V. late']].map(([k, l]) => `<label><input type="radio" name="cls" value="${k}" ${f.cls === k ? 'checked' : ''}><b>${l}</b></label>`).join('')}</div>
     </fieldset>
+    <label class="field" for="ff-name"><span>Field name <span class="hint" style="text-transform:none;letter-spacing:0">optional</span></span><input id="ff-name" name="name" value="${esc(f.name)}" maxlength="40" placeholder="${esc(defaultName())}"></label>
     <button class="btn lime" type="submit">${existing ? 'Save changes' : 'Add field'}</button>
     ${existing ? '<button type="button" class="btn warn" id="ff-del">Delete this field</button>' : ''}
   </form>`);
@@ -551,31 +601,79 @@ function openFieldForm(existing, { farmerId } = {}) {
       form.variety.value = '__other'; syncOther(); other.focus();
     }
   };
+  // ---- where the field is: GPS, a town from the list, or coordinates by hand ----
+  const picked = $('#ff-picked'), hits = $('#ff-hits'), find = $('#ff-find');
+  const showPicked = (how) => {
+    const lat = +form.lat.value, lon = +form.lon.value;
+    if (form.lat.value === '' || form.lon.value === '' || !Number.isFinite(lat) || !Number.isFinite(lon)) { picked.hidden = true; return; }
+    const where = form.place.value.trim() || reverseLabel(lat, lon);
+    picked.innerHTML = `${I.pin}<span><b>${esc(where)}</b>${how === 'gps' ? '<small>From your phone\'s location</small>' : how === 'town' ? '<small>Town centre. If your field is far from town, use the location button at the field.</small>' : ''}</span>`;
+    picked.hidden = false;
+  };
+  function setPlace(p, how) {
+    form.lat.value = p.lat; form.lon.value = p.lon;
+    form.elev.value = p.elev ?? '';
+    form.place.value = p.place || '';
+    showPicked(how);
+  }
+  showPicked();
+  let findSeq = 0;
+  const pickHit = (p) => { setPlace({ lat: p.lat, lon: p.lon, elev: p.elev ?? '', place: p.name }, 'town'); find.value = ''; hits.hidden = true; };
+  const paintHits = (list, online) => {
+    hits.hidden = !list.length && !online;
+    hits.innerHTML = list.map((p, i) => `<button type="button" role="listitem" data-hit="${i}">${I.pin}<span><b>${esc(p.name)}</b><small>${esc(p.region || 'Ghana')}</small></span></button>`).join('')
+      + (online ? `<p class="hint">${esc(online)}</p>` : '');
+    hits.querySelectorAll('[data-hit]').forEach((b) => b.onclick = () => pickHit(list[+b.dataset.hit]));
+  };
+  find.oninput = () => {
+    const q = find.value, seq = ++findSeq;
+    const local = Places.searchPlaces(q);
+    if (q.trim().length < 3) { paintHits(local); return; }
+    paintHits(local, navigator.onLine === false ? (local.length ? '' : 'Not in the list. With internet, more villages can be found; or use the location button at the field.') : 'Looking for more places…');
+    clearTimeout(find.t);
+    find.t = setTimeout(async () => {
+      const more = await Places.searchOnline(q);
+      if (seq !== findSeq) return;
+      const seen = new Set(local.map((p) => `${p.name}|${p.region}`));
+      const all = [...local, ...more.filter((p) => !seen.has(`${p.name}|${p.region}`))].slice(0, 8);
+      paintHits(all, all.length ? '' : 'No place found with that name. Check the spelling, or use the location button at the field.');
+    }, 350);
+  };
+  find.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); hits.querySelector('[data-hit]')?.click(); } };
+  ['lat', 'lon', 'place'].forEach((n) => form[n].addEventListener('input', () => showPicked('hand')));
+  // a hand-typed value that fails its pattern sits in the closed "by hand" section: open it so the message shows
+  form.addEventListener('invalid', (e) => { const d = e.target.closest('details'); if (d) d.open = true; }, true);
   $('#ff-gps').onclick = async () => {
     const btn = $('#ff-gps'), note = $('#ff-gps-note');
     const app = !!globalThis.Capacitor?.isNativePlatform?.();
     note.hidden = true;
     if ((await Locate.permissionState()) !== 'granted') { note.textContent = `${APP_NAME} will ask to use your location. It is used only to place this field and is not shared.`; note.hidden = false; }
-    btn.textContent = 'Finding…'; btn.disabled = true;
+    btn.textContent = 'Finding your field…'; btn.disabled = true;
+    const label = btn.innerHTML;
     try {
       const c = await Locate.getPosition();
-      form.lat.value = c.latitude.toFixed(4); form.lon.value = c.longitude.toFixed(4);
-      if (c.altitude != null && (c.altitudeAccuracy == null || c.altitudeAccuracy < 50)) form.elev.value = Math.round(c.altitude);
-      btn.textContent = 'Found'; note.hidden = true;
+      const near = Places.nearestPlace(c.latitude, c.longitude);
+      const elev = c.altitude != null && (c.altitudeAccuracy == null || c.altitudeAccuracy < 50) ? Math.round(c.altitude) : '';
+      setPlace({ lat: +c.latitude.toFixed(4), lon: +c.longitude.toFixed(4), elev, place: near ? (near.km < 3 ? near.name : `Near ${near.name}`) : '' }, 'gps');
+      btn.innerHTML = label; note.hidden = true;
     } catch (e) {
-      btn.textContent = 'Use my location';
-      note.textContent = Locate.explain(e.code, { app }); note.hidden = false;
-      form.lat.focus();
+      btn.innerHTML = label;
+      note.textContent = Locate.explain(e.code, { app }).replace('type the coordinates below', 'type the nearest town below'); note.hidden = false;
+      $('#ff-find').focus();
     } finally { btn.disabled = false; }
   };
   form.onsubmit = (e) => {
     e.preventDefault();
+    if (form.lat.value.trim() === '' || form.lon.value.trim() === '') {
+      find.focus();
+      return toast('Tell us where the field is: tap the location button at the field, or type the nearest town.');
+    }
     const lat = +form.lat.value, lon = +form.lon.value;
-    if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) return toast('Latitude must be between -90 and 90, and longitude between -180 and 180.');
+    if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) { $('#ff-hand').open = true; return toast('Latitude must be between -90 and 90, and longitude between -180 and 180.'); }
     const variety = form.variety.value === '__other' ? form.varietyOther.value.trim() : form.variety.value;
     const elev = form.elev.value.trim() === '' ? null : Math.round(+form.elev.value);
     if (elev != null && !(elev >= 0 && elev <= 5000)) return toast('Height must be between 0 and 5,000 m.');
-    const data = { name: form.name.value.trim(), lat, lon, elev, place: form.place.value.trim(), sowing: form.sowing.value, cls: form.cls.value, variety };
+    const data = { name: form.name.value.trim() || defaultName(form.place.value.trim()), lat, lon, elev, place: form.place.value.trim(), sowing: form.sowing.value, cls: form.cls.value, variety };
     if (form.acres) data.acres = form.acres.value.trim() === '' ? undefined : +form.acres.value;
     if (bag) data.seedBag = { variety: bag.variety, lot: bag.lot, matched: bag.variety && bag.variety === variety ? 'scan' : 'typed', score: bag.score, reader: bag.reader, scannedAt: bag.scannedAt };
     let target = existing;
@@ -602,6 +700,14 @@ function openFieldForm(existing, { farmerId } = {}) {
       closeSheet().then(() => { if (officer.on()) location.hash = '#farms'; refresh(); });
     } else { b.dataset.armed = '1'; b.textContent = 'Tap again to delete it and its records'; }
   };
+}
+
+// A name for a field the farmer did not name: the place, or Field 1, Field 2…
+function defaultName(place = '') {
+  if (place && !/^near /i.test(place) && !state.fields.some((x) => x.name === place)) return place;
+  let n = state.fields.length + 1;
+  while (state.fields.some((x) => x.name === `Field ${n}`)) n++;
+  return `Field ${n}`;
 }
 
 function openFieldList() {
@@ -715,7 +821,7 @@ function bindCommon(f) {
   v.querySelectorAll('[data-act="about"]').forEach((b) => b.onclick = (e) => { e.preventDefault(); openAbout(); });
   v.querySelectorAll('[data-act="sms"]').forEach((b) => b.onclick = async () => {
     const h = ctx.harvest, est = ctx.est;
-    const text = `${APP_NAME} · ${f.name}: maize likely mature ${fmtRange(est.matDates.p10, est.matDates.p90)}. Harvest ${fmtRange(h.start, h.end)}${h.best ? `, driest ${fmtRange(h.best.from, h.best.to)}` : ''}.`;
+    const text = `${APP_NAME} · ${f.name}: harvest from about ${fmt(h.mid)} (window ${fmtRange(h.start, h.end)}${h.best ? `, driest ${fmtRange(h.best.from, h.best.to)}` : ''}). Grain likely fully formed ${fmtRange(est.matDates.p10, est.matDates.p90)}.`;
     try { await navigator.clipboard.writeText(text); toast('Copied. Paste it into an SMS or WhatsApp.'); } catch { toast(text); }
   });
 }

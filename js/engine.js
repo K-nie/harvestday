@@ -790,6 +790,10 @@ export function harvestWindow(est, { m = 300 } = {}) {
   const start = Math.round(qq(ready, 0.1));
   const end = Math.round(qq(ready, 0.9)) + 7;
   const dryDownDays = Math.round(qq(dd, 0.5));
+  // the single date to lead with: when the grain is most likely dry enough to harvest,
+  // and how many days it could move either way (8 in 10 outcomes)
+  const mid = Math.round(qq(ready, 0.5));
+  const spread = Math.max(1, Math.round((Math.round(qq(ready, 0.9)) - start) / 2));
   const days = [];
   const nDays = scenarios[0].days.length;
   for (let j = start; j <= end && j < nDays; j++) {
@@ -814,7 +818,7 @@ export function harvestWindow(est, { m = 300 } = {}) {
     if (!best || score < best.score) best = { score, from: days[j].date, to: days[j + 2].date, fcst: days[j].fcst };
   }
   return {
-    start: addDays(sowing, start), end: addDays(sowing, end), days, best, dryDownDays,
+    start: addDays(sowing, start), end: addDays(sowing, end), mid: addDays(sowing, mid), spread, days, best, dryDownDays,
     meanRainChance: days.reduce((a, d) => a + d.pRain, 0) / (days.length || 1),
   };
 }
