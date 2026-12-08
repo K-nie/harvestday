@@ -4,15 +4,19 @@
 import * as E from './engine.js';
 import * as B from './board.js';
 import * as C from './crops.js';
+import * as D from './dash.js';
+import * as G from './guide.js';
 import { loadWeather } from './data.js';
 
 export const ROLES = {
-  manager: { label: 'Manager', sub: 'Every plot, its jobs and records', home: 'board' },
-  worker: { label: 'Worker', sub: "Today's jobs and recording work", home: 'today' },
+  manager: { label: 'Manager', sub: 'Decisions, plots, team and money', home: 'dash' },
+  supervisor: { label: 'Supervisor', sub: 'Jobs and people on one block', home: 'today' },
+  worker: { label: 'Worker', sub: 'My next job and my week', home: 'today' },
   farmer: { label: 'Farmer', sub: 'My own fields and their dates', home: 'home' },
   agent: { label: 'Extension agent', sub: 'The farmers I advise', home: 'farms' },
 };
-export const FARM_ROUTES = ['start', 'board', 'today'];
+export const FARM_ROUTES = ['start', 'board', 'today', 'dash', 'team', 'money', 'more', 'record', 'week'];
+export const TEAM_ROLES = ['manager', 'supervisor', 'worker'];
 
 const svg = (p, cls = '') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`;
 export const ICON = {
@@ -31,6 +35,18 @@ export const ICON = {
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
   chev: svg('<path d="M9 6l6 6-6 6"/>', 'ico'),
   board: svg('<rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/>'),
+  home: svg('<path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/><path d="M10 20v-5h4v5"/>'),
+  team: svg('<circle cx="8" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M2.5 20c0-3 2.5-5.5 5.5-5.5s5.5 2.5 5.5 5.5M14 15c3.5-.6 7 1.4 7 5"/>'),
+  money: svg('<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 9v.01M18 15v.01"/>'),
+  more: svg('<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>'),
+  week: svg('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4M8 14h2M12 14h2M16 14h.01M8 17h2"/>'),
+  pen: svg('<path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/>'),
+  alert: svg('<path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17v.01"/>'),
+  pin: svg('<path d="M12 21s-6-5.5-6-11a6 6 0 0112 0c0 5.5-6 11-6 11z"/><circle cx="12" cy="10" r="2"/>'),
+  tool: svg('<path d="M14.5 5.5a4 4 0 00-5 5L4 16l4 4 5.5-5.5a4 4 0 005-5L16 12l-4-4z"/>'),
+  bug: svg('<ellipse cx="12" cy="14" rx="4.5" ry="6"/><path d="M12 8V20M8 6l2 2M16 6l-2 2M4 12h3.5M16.5 12H20M4.5 18l3-1.5M19.5 18l-3-1.5"/>'),
+  sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'),
+  phone: svg('<path d="M5 4h4l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v4a1 1 0 01-1 1A16 16 0 014 5a1 1 0 011-1z"/>'),
   list: svg('<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>'),
 };
 // Small line drawings of each crop, for the crop picker and plot rows.
@@ -49,14 +65,16 @@ export function createFarm(api) {
   const ui = { running: false, progress: null };
   const role = () => S().role || null;
   const me = () => (S().me ||= { name: '' });
-  const plots = (crop = S().crop) => S().fields.filter((f) => !f.example && (!crop || crop === 'all' || C.cropOf(f) === crop));
+  const myBlock = () => (role() === 'supervisor' ? me().block || '' : '');
+  const plots = (crop = S().crop, { block = myBlock() } = {}) => S().fields.filter((f) => !f.example && (!crop || crop === 'all' || C.cropOf(f) === crop) && (!block || (f.block || '') === block));
   const cropName = (f) => C.profileOf(f).label;
   const short = (iso) => (iso ? fmt(iso) : '');
 
   // ---------- navigation ----------
   const NAV = {
-    manager: [['board', 'Plots', ICON.board], ['home', 'Field', null], ['log', 'Record', null], ['plan', 'Plan', null]],
-    worker: [['today', 'Today', ICON.list], ['log', 'Record', null], ['home', 'Field', null]],
+    manager: [['dash', 'Home', ICON.home], ['board', 'Plots', ICON.board], ['team', 'Team', ICON.team], ['money', 'Money', ICON.money], ['more', 'More', ICON.more]],
+    supervisor: [['today', 'Today', ICON.list], ['board', 'Plots', ICON.board], ['team', 'Team', ICON.team], ['record', 'Record', ICON.pen]],
+    worker: [['today', 'Today', ICON.list], ['record', 'Record', ICON.pen], ['week', 'My week', ICON.week]],
   };
   // farmer and agent keep the bars app.js and officer-ui.js already draw
   function navHtml(r, farmerNav) {
@@ -73,14 +91,15 @@ export function createFarm(api) {
   // ---------- first screen: role, then crop, then field ----------
   function viewStart() {
     const r = role();
-    const crop = S().crop || (r === 'manager' || r === 'worker' ? 'all' : 'maize');
-    const team = r === 'manager' || r === 'worker';
+    const team = TEAM_ROLES.includes(r);
+    const crop = S().crop || (team ? 'all' : 'maize');
+    const blocks = [...new Set(S().fields.filter((f) => !f.example && f.block).map((f) => f.block))].sort();
     const list = r && r !== 'agent' ? plots(crop) : [];
     const roles = Object.entries(ROLES).map(([k, v]) => `<button type="button" role="radio" aria-checked="${k === r}" class="role ${k === r ? 'on' : ''}" data-role="${k}"><span class="circle">${ICON[k]}</span><b>${v.label}</b><small>${esc(v.sub)}</small></button>`).join('');
     const crops = [...(team ? [['all', 'All crops']] : []), ...C.CROP_KEYS.map((k) => [k, C.CROPS[k].label])]
       .map(([k, l]) => `<button type="button" role="radio" aria-checked="${k === crop}" class="crop ${k === crop ? 'on' : ''}" data-crop="${k}">${CROP_ICON[k] || ICON.board}<span>${l}</span></button>`).join('');
     const rows = list.map((f) => `<li><button data-field="${f.id}"><span class="crop-ico">${CROP_ICON[C.cropOf(f)]}</span><span><b>${esc(f.name)}</b><small>${esc(cropName(f))} · ${esc(f.place || '')} · ${C.profileOf(f).start.replace(' date', '').toLowerCase()} ${short(f.sowing)}</small></span>${ICON.chev}</button></li>`).join('');
-    const go = r === 'manager' ? '<button class="btn lime" data-go="board">Open the plot board</button>' : r === 'worker' ? `<button class="btn lime" data-go="today">Open today's jobs</button>` : '';
+    const go = r === 'manager' ? '<button class="btn lime" data-go="dash">Open the farm home</button>' : r === 'worker' || r === 'supervisor' ? `<button class="btn lime" data-go="today">Open today's jobs</button>` : '';
     return `<div class="wrap start">
       <div class="page-head"><h1>Who is using ${esc(api.APP_NAME)}?</h1><p class="muted">Choose once. You can change it from the header.</p></div>
       <div class="roles" role="radiogroup" aria-label="Role">${roles}</div>
@@ -90,6 +109,7 @@ export function createFarm(api) {
       <div class="crops" role="radiogroup" aria-label="Crop">${crops}</div>
       <h2 class="step"><span>3</span>${team ? 'Plot' : 'Field'}</h2>
       ${team ? `<label class="field" for="me-name"><span>Your name <span class="hint">signs your records</span></span><input id="me-name" value="${esc(me().name)}" maxlength="40" autocomplete="name" placeholder="For example Ama Mensah"></label>` : ''}
+      ${r === 'supervisor' ? `<label class="field" for="me-block"><span>My block or area</span><select id="me-block"><option value="">All plots</option>${blocks.map((b) => `<option ${b === me().block ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>${blocks.length ? '' : '<span class="hint">A manager names blocks when adding plots.</span>'}</label>` : ''}
       ${list.length ? `<ul class="plotpick">${rows}</ul>` : `<p class="muted">${crop === 'all' ? 'No plots yet.' : `No ${C.CROPS[crop].label.toLowerCase()} ${team ? 'plots' : 'fields'} yet.`}</p>`}
       <div class="two">${go || ''}<button class="btn ${go ? '' : 'lime'}" data-act="new-field">${ICON.plus}Add a ${team ? 'plot' : 'field'}</button></div>
       ${!list.length && r === 'farmer' && crop === 'maize' ? '<button class="btn" data-act="demo">See an example first</button>' : ''}
@@ -108,6 +128,8 @@ export function createFarm(api) {
     v.querySelectorAll('[data-crop]').forEach((b) => b.onclick = () => { S().crop = b.dataset.crop; api.persist(); api.render(); });
     const nm = v.querySelector('#me-name');
     if (nm) nm.onchange = () => { me().name = nm.value.trim(); api.persist(); };
+    const bl = v.querySelector('#me-block');
+    if (bl) bl.onchange = () => { me().block = bl.value; api.persist(); api.render(); };
     v.querySelectorAll('[data-field]').forEach((b) => b.onclick = () => api.openField(b.dataset.field));
     v.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => {
       if (b.dataset.go === 'agent') { if (S().officer?.name) { S().officer.on = true; api.persist(); location.hash = '#farms'; } else api.openOfficerSetup(); return; }
@@ -124,10 +146,10 @@ export function createFarm(api) {
       const logs = (f.logs || []).filter((l) => ['emergence', 'leaves', 'tassel', 'silk', 'milkline', 'maturity'].includes(l.type));
       const est = E.estimate({ field: f, logs, daily: wx.daily, today, n: 800, awc: wx.soil?.awc ?? 140, gridElev: wx.elevation ?? null, basis: wx.basis || 'era5' });
       const h = E.harvestWindow(est);
-      harvest = { start: h.start, end: h.end }; stage = est.stage.name;
+      harvest = { start: h.start, end: h.end, mid: h.mid }; stage = est.stage.name;
     } else {
       const est = C.estimateCrop({ field: f, logs: f.logs || [], daily: wx.daily, today });
-      harvest = { start: est.harvest.start, end: est.harvest.end }; stage = est.current.name;
+      harvest = { start: est.harvest.start, end: est.harvest.end, mid: est.harvest.mid }; stage = est.current.name;
       warn = est.warnings.find((w) => w.code === 'heat' || w.code === 'natural-flowering')?.msg || null;
     }
     const days = [];
@@ -135,7 +157,10 @@ export function createFarm(api) {
     const water = B.waterUse(f, days, { awc: wx.soil?.awc ?? 140, today });
     let rainSoon = 0;
     for (let i = 1; i <= 3; i++) { const d = wx.daily[E.addDays(today, i)]; if (d) rainSoon += (d.rain || 0) * (d.pop != null ? Math.min(1, d.pop / 100 + 0.2) : 1); }
-    return { key: plotKey(f), day: today, harvest, stage, warn, water: { share: water.share }, rainSoon, offline: !!wx.offline };
+    const week = [];
+    for (let i = 0; i < 7; i++) { const d = E.addDays(today, i), x = wx.daily[d]; if (x) week.push({ date: d, tmax: x.tmax, tmin: x.tmin, rain: x.rain || 0, pop: x.pop ?? null }); }
+    D.pushHist(f, today, harvest?.mid);
+    return { key: plotKey(f), day: today, harvest, stage, warn, water: { share: water.share }, rainSoon, week, offline: !!wx.offline };
   }
   async function summarizePlots({ force = false } = {}) {
     if (ui.running) return;
@@ -153,7 +178,7 @@ export function createFarm(api) {
     } finally {
       ui.running = false; ui.progress = null;
       api.persist();
-      if (['board', 'today'].includes(api.route())) api.render();
+      if (FARM_ROUTES.includes(api.route()) && api.route() !== 'start') api.render();
     }
   }
   function paintProgress() {
@@ -187,8 +212,10 @@ export function createFarm(api) {
       <div class="page-head"><h1>Plots</h1><p class="muted">${rows.length} plot${rows.length === 1 ? '' : 's'}${acres ? ` · ${acres.toLocaleString('en-GB', { maximumFractionDigits: 1 })} acres` : ''}${me().name ? ` · ${esc(me().name)}` : ''}</p></div>
       <div class="tally"><span class="due"><b>${n('due')}</b>due</span><span class="soon"><b>${n('soon')}</b>this week</span><span class="blocked"><b>${n('blocked')}</b>blocked</span></div>
       ${filters.length > 2 ? `<div class="chips filter" role="radiogroup" aria-label="Crop">${filters.map(([k, l]) => `<button class="chip ${k === crop ? 'on' : ''}" role="radio" aria-checked="${k === crop}" data-crop="${k}">${l}</button>`).join('')}</div>` : ''}
+      <div class="chips filter" role="radiogroup" aria-label="Show as"><button class="chip ${ui.map ? '' : 'on'}" role="radio" aria-checked="${!ui.map}" data-show="list">${ICON.list}List</button><button class="chip ${ui.map ? 'on' : ''}" role="radio" aria-checked="${!!ui.map}" data-show="map">${ICON.pin}Map</button></div>
       <p class="small muted" id="f-progress" role="status" hidden></p>
-      <div class="stack">
+      ${ui.map ? pinMap(rows) : ''}
+      <div class="stack" ${ui.map ? 'hidden' : ''}>
         ${rows.map(({ f, jobs, state }) => {
           const p = f.plot;
           const open = jobs.filter((j) => j.state !== 'ok');
@@ -203,9 +230,23 @@ export function createFarm(api) {
         <p class="small muted">A chip shows a job that is due, coming this week, or blocked by a spray interval. Tap it to record the work.</p>
       </div></div>`;
   }
+  // Plots as pins placed by their GPS point, coloured by their most urgent state.
+  // Shapes drawn from walked boundaries come later.
+  function pinMap(rows) {
+    const pts = rows.filter((r) => r.f.lat !== '' && r.f.lat != null);
+    if (!pts.length) return '<p class="muted">No plot has a location yet.</p>';
+    const lats = pts.map((r) => +r.f.lat), lons = pts.map((r) => +r.f.lon);
+    const pad = 0.0005, la0 = Math.min(...lats) - pad, la1 = Math.max(...lats) + pad, lo0 = Math.min(...lons) - pad, lo1 = Math.max(...lons) + pad;
+    const W = 320, H = 240, sx = (lo) => 24 + (lo - lo0) / (lo1 - lo0) * (W - 48), sy = (la) => H - 24 - (la - la0) / (la1 - la0) * (H - 48);
+    return `<section class="glass panel pinmap"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Map of ${pts.length} plots by state">
+      ${pts.map((r) => `<g class="pin ${r.state}" data-open="${r.f.id}" tabindex="0" role="button" aria-label="${esc(r.f.name)}: ${B.STATE_LABEL[r.state]}"><circle cx="${sx(+r.f.lon).toFixed(1)}" cy="${sy(+r.f.lat).toFixed(1)}" r="9"/><text x="${sx(+r.f.lon).toFixed(1)}" y="${(sy(+r.f.lat) - 13).toFixed(1)}" text-anchor="middle">${esc(r.f.name.slice(0, 14))}</text></g>`).join('')}
+    </svg><p class="small muted">North is up. Plots that share one GPS point sit on top of each other; walked boundaries come later.</p>
+    <div class="legend">${['blocked', 'due', 'soon', 'ok'].map((s) => `<span class="pin ${s}"><i></i>${B.STATE_LABEL[s]}</span>`).join('')}</div></section>`;
+  }
   function bindBoard(v) {
+    v.querySelectorAll('[data-show]').forEach((b) => b.onclick = () => { ui.map = b.dataset.show === 'map'; api.render(); });
     v.querySelectorAll('[data-crop]').forEach((b) => b.onclick = () => { S().crop = b.dataset.crop; api.persist(); api.render(); });
-    v.querySelectorAll('[data-open]').forEach((b) => b.onclick = () => api.openField(b.dataset.open));
+    v.querySelectorAll('[data-open]').forEach((b) => { b.onclick = () => api.openField(b.dataset.open); b.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') api.openField(b.dataset.open); }; });
     v.querySelectorAll('[data-job]').forEach((b) => b.onclick = () => openJob(S().fields.find((x) => x.id === b.dataset.f), b.dataset.job));
     paintProgress();
     summarizePlots();
@@ -234,14 +275,14 @@ export function createFarm(api) {
   }
 
   // ---------- recording work ----------
-  function openJob(f, type = 'scout') {
+  function openJob(f, type = 'scout', { task = null, step = null } = {}) {
     const list = plots('all');
     if (!list.length) { toast('Add a plot first.'); return; }
     f ||= api.active() && !api.active().example ? api.active() : list[0];
     const today = localToday();
     const crop = C.cropOf(f);
     const types = B.JOB_KEYS.filter((k) => k !== 'force' || crop === 'pineapple');
-    openSheet(`<h2>Record work</h2>
+    openSheet(`<h2>${task ? 'Job done' : 'Record work'}</h2>
     <form id="job-form">
       <label class="field" for="jf-plot"><span>Plot</span><select id="jf-plot" name="plot">${list.map((x) => `<option value="${x.id}" ${x.id === f.id ? 'selected' : ''}>${esc(x.name)} · ${esc(cropName(x))}</option>`).join('')}</select></label>
       <fieldset><legend>Work done</legend><div class="tiles jobtiles">${types.map((k) => `<label><input type="radio" name="type" value="${k}" ${k === type ? 'checked' : ''}>${ICON[B.JOB_TYPES[k].icon]}<b>${B.JOB_TYPES[k].label}</b></label>`).join('')}</div></fieldset>
@@ -259,17 +300,20 @@ export function createFarm(api) {
         <label class="field" for="jf-rei"><span>Hours before re-entry <span class="hint">from label</span></span><input id="jf-rei" name="rei" inputmode="numeric" pattern="\\d{1,3}" placeholder="0"></label>
       </div>
       <div data-for="spray"><label class="toggle"><input type="checkbox" name="ppe"> Protective clothing worn</label></div>
+      <div data-for="scout" id="jf-look"></div>
+      <div data-for="scout" id="jf-countbox" hidden><label class="field" for="jf-count"><span id="jf-count-label">How many plants?</span><input id="jf-count" name="count" inputmode="numeric" pattern="\\d{1,3}"></label><p class="small" id="jf-verdict" role="status"></p></div>
       <fieldset data-for="scout"><legend>What was found?</legend><div class="tiles three">${Object.entries(B.FINDINGS).map(([k, l]) => `<label><input type="radio" name="finding" value="${k}" ${k === 'none' ? 'checked' : ''}><b>${l}</b></label>`).join('')}</div></fieldset>
-      <div data-for="scout spray"><label class="field" for="jf-pest"><span>Pest or disease <span class="hint">optional</span></span><input id="jf-pest" name="pest" maxlength="60" list="jf-pests"></label><datalist id="jf-pests">${pestsFor(crop).map((p) => `<option>${esc(p)}</option>`).join('')}</datalist></div>
+      <div data-for="scout spray"><label class="field" for="jf-pest"><span>Pest or disease <span class="hint">optional</span></span><input id="jf-pest" name="pest" maxlength="60" list="jf-pests"></label><datalist id="jf-pests"></datalist></div>
       <div data-for="harvest"><label class="toggle"><input type="checkbox" name="final"> Last harvest of this season</label></div>
       <label class="field" for="jf-note"><span>Note <span class="hint">optional</span></span><input id="jf-note" name="note" maxlength="140"></label>
       <p class="small warnline" id="jf-warn" role="status" hidden></p>
       <button class="btn lime" type="submit">Save</button>
     </form>`);
     const form = document.getElementById('job-form');
-    const UNITS_FOR = { water: ['mm', 'litres'], feed: ['kg', 'bags', 'litres'], harvest: crop === 'tomato' ? ['crates', 'kg'] : crop === 'pineapple' ? ['fruits', 'kg'] : ['bags', 'kg'] };
+    const unitsFor = (c) => ({ water: ['mm', 'litres'], feed: ['kg', 'bags', 'litres'], harvest: c === 'tomato' ? ['crates', 'kg'] : c === 'pineapple' ? ['fruits', 'kg'] : ['bags', 'kg'] });
     const sync = () => {
       const t = form.type.value;
+      const UNITS_FOR = unitsFor(C.cropOf(S().fields.find((x) => x.id === form.plot.value)));
       form.querySelectorAll('[data-for]').forEach((el) => { el.hidden = !el.dataset.for.split(' ').includes(t); });
       const units = UNITS_FOR[t] || [];
       form.unit.innerHTML = units.map((u) => `<option>${u}</option>`).join('');
@@ -285,9 +329,30 @@ export function createFarm(api) {
       const w = document.getElementById('jf-warn');
       w.textContent = chk.warn || ''; w.hidden = !chk.warn;
     };
-    form.querySelectorAll('input[name=type]').forEach((r) => r.onchange = sync);
+    // scouting: the pests to look for now, and a count that decides for the worker
+    const plotNow = () => S().fields.find((x) => x.id === form.plot.value);
+    const guidePest = () => { const pl = plotNow(); const name = form.pest.value.trim().toLowerCase(); return (G.GUIDES[C.cropOf(pl)]?.pests || []).find((p) => p.name.toLowerCase() === name) || null; };
+    const lookFor = () => {
+      const pl = plotNow(); const now = G.pestsNow(pl, today);
+      document.getElementById('jf-pests').innerHTML = [...new Set([...(G.GUIDES[C.cropOf(pl)]?.pests || []).map((p) => p.name), ...pestsFor(C.cropOf(pl))])].map((p) => `<option>${esc(p)}</option>`).join('');
+      document.getElementById('jf-look').innerHTML = now.length ? `<p class="small"><b>Look for now:</b></p><ul class="looklist">${now.map((p) => `<li><button type="button" class="linkbtn" data-pickpest="${esc(p.name)}">${esc(p.name)}</button><small>${esc(p.look)}</small></li>`).join('')}</ul>` : '';
+      document.querySelectorAll('[data-pickpest]').forEach((b) => b.onclick = () => { form.pest.value = b.dataset.pickpest; countFor(); });
+    };
+    const countFor = () => {
+      const p = guidePest(), box = document.getElementById('jf-countbox');
+      box.hidden = !p?.count || form.type.value !== 'scout';
+      if (!p?.count) return;
+      document.getElementById('jf-count-label').textContent = `Of ${p.count.n} plants checked, how many had ${p.count.of.replace(/^plants with /, '')}?`;
+      const j = G.judgeCount(p, form.count.value.trim() === '' ? NaN : +form.count.value);
+      document.getElementById('jf-verdict').textContent = j ? j.text : '';
+      document.getElementById('jf-verdict').className = `small ${j?.finding === 'act' ? 'warnline' : ''}`;
+      if (j) { const r = form.querySelector(`input[name=finding][value=${j.finding}]`); if (r) r.checked = true; }
+    };
+    form.pest.oninput = countFor; form.count.oninput = countFor;
+    lookFor(); countFor();
+    form.querySelectorAll('input[name=type]').forEach((r) => r.onchange = () => { sync(); countFor(); });
     form.date.onchange = warnFor;
-    form.plot.onchange = () => { const p = S().fields.find((x) => x.id === form.plot.value); const ok = C.cropOf(p) === 'pineapple'; form.querySelector('input[value=force]')?.closest('label')?.toggleAttribute('hidden', !ok); warnFor(); };
+    form.plot.onchange = () => { const p = S().fields.find((x) => x.id === form.plot.value); const ok = C.cropOf(p) === 'pineapple'; form.querySelector('input[value=force]')?.closest('label')?.toggleAttribute('hidden', !ok); sync(); lookFor(); countFor(); };
     sync();
     form.onsubmit = (e) => {
       e.preventDefault();
@@ -299,10 +364,13 @@ export function createFarm(api) {
       if (t === 'spray') { job.phi = form.phi.value.trim() === '' ? NaN : +form.phi.value; job.rei = +form.rei.value || 0; job.ppe = form.ppe.checked; job.time = new Date().toTimeString().slice(0, 5); }
       if (t === 'scout') job.finding = form.finding.value;
       if (['scout', 'spray'].includes(t) && form.pest.value.trim()) job.pest = form.pest.value.trim();
+      if (t === 'scout' && guidePest()?.count && form.count.value.trim() !== '') job.count = { seen: +form.count.value, n: guidePest().count.n };
+      if (step) job.step = step; else if (task?.step) job.step = task.step;
       if (t === 'harvest' && form.final.checked) job.final = true;
       const chk = B.checkJob(plot, job);
       if (!chk.ok) { toast(chk.msg); return; }
       if (chk.warn) job.needsApproval = true;
+      if (task) { task.status = 'done'; task.doneAt = job.at; task.jobId = job.id; job.task = task.id; const next = D.repeatOf(task, job.date); if (next) (S().tasks ||= []).push({ ...next, id: api.uid(), at: job.at }); }
       if (form.by.value.trim() && !me().name) me().name = form.by.value.trim();
       (plot.jobs ||= []).push(job);
       if (t === 'force' && !(plot.logs || []).some((l) => l.type === 'forcing')) (plot.logs ||= []).push({ id: api.uid(), type: 'forcing', date: job.date });
@@ -329,7 +397,7 @@ export function createFarm(api) {
     if (!jobs.length) return '<p class="muted">No work recorded yet.</p>';
     return `<ul class="records">${jobs.slice(0, 40).map((j) => {
       const what = [j.product, j.qty != null ? `${j.qty} ${j.unit}` : '', j.type === 'scout' ? B.FINDINGS[j.finding] : '', j.pest, j.type === 'spray' && j.phi > 0 ? `no harvest for ${j.phi} days` : '', j.final ? 'last harvest' : ''].filter(Boolean).join(' · ');
-      return `<li><div class="d"><b>${fmt(j.date, { day: 'numeric' })}</b><small>${fmt(j.date, { month: 'short' })}</small></div><div><b style="font-weight:500">${esc(B.JOB_TYPES[j.type]?.label || j.type)}</b>${j.needsApproval ? ' <span class="pill warnpill">Needs approval</span>' : ''}${what ? `<div class="small muted">${esc(what)}</div>` : ''}<div class="small muted">${esc(j.by || '')}${j.note ? ` · ${esc(j.note)}` : ''}</div></div><button class="x" data-void="${j.id}" aria-label="Remove ${esc(B.JOB_TYPES[j.type]?.label || '')} record from ${fmt(j.date)}">✕</button></li>`;
+      return `<li><div class="d"><b>${fmt(j.date, { day: 'numeric' })}</b><small>${fmt(j.date, { month: 'short' })}</small></div><div><b style="font-weight:500">${esc(B.JOB_TYPES[j.type]?.label || (j.type === 'note' ? j.note || 'Field work' : j.type))}</b>${j.approved ? ' <span class="pill okpill">Approved</span>' : j.needsApproval ? ' <span class="pill warnpill">Needs approval</span>' : D.needsLook(j) ? ' <span class="pill">Waiting for approval</span>' : ''}${j.query && !j.query.reply ? ` <span class="pill warnpill">Question: ${esc(j.query.msg)}</span>` : ''}${what ? `<div class="small muted">${esc(what)}</div>` : ''}<div class="small muted">${esc(j.by || '')}${j.note ? ` · ${esc(j.note)}` : ''}</div></div><button class="x" data-void="${j.id}" aria-label="Remove ${esc(B.JOB_TYPES[j.type]?.label || '')} record from ${fmt(j.date)}">✕</button></li>`;
     }).join('')}</ul>`;
   }
   function workPanel(f) {
@@ -374,6 +442,7 @@ export function createFarm(api) {
     </section>
     <div class="hero-sub"><p class="hero-range">Could be <b>${est.harvest.spread} days</b> earlier or later.${nextLog ? ` Log ${esc(P.logs[nextLog.log][0].toLowerCase())} to make it sharper.` : ''}</p></div>
     <div class="notice glass"><span><b>Rough estimate.</b> ${esc(P.label)} dates start from typical values and are not yet checked against Ghana fields. Your records and harvests will calibrate them.</span></div>
+    <!--farmer-mid-->
     <div class="stack">
       ${jobs.length ? `<section class="glass panel"><div class="panel-head"><div class="panel-title">Jobs</div></div><ul class="todo">${jobs.map((j) => `<li class="${j.state}"><span class="circle">${ICON[B.JOB_TYPES[j.job]?.icon] || ICON.plant}</span><span><b>${esc(j.title)}</b><small>${esc(j.why)}</small></span>${j.state === 'blocked' ? '<span class="pstate blocked">Wait</span>' : `<button class="btn sm ${j.state === 'due' ? 'lime' : ''}" data-job="${j.job}">Done</button>`}</li>`).join('')}</ul></section>` : ''}
       <section class="glass panel">
@@ -386,6 +455,7 @@ export function createFarm(api) {
         <a class="btn lime" href="#log">${ICON.sprout}Log a record</a>
         <button class="btn" data-act="add-job">${ICON.plus}Record work</button>
       </div>
+      <a class="btn" href="#guide">${ICON.list}${esc(P.label)} guide: programme, pests, harvest</a>
     </div>
     <footer class="src">Weather: ${esc((wx?.sources || []).join(', '))}. After the forecast, the season is run with each of the last ${est.nYears} years. Heat units from ${P.temps.base}°C, rising to ${P.temps.opt}°C.</footer>`;
   }
@@ -423,5 +493,5 @@ export function createFarm(api) {
     <p class="small muted">Typical timings, to be adjusted to your agronomist's programme. Best sowing dates for ${esc(P.label.toLowerCase())} come later; they are available for maize now.</p></section></div>`;
   }
 
-  return { navHtml, viewStart, bindStart, viewBoard, bindBoard, viewToday, bindToday, openJob, workPanel, bindWork, cropHome, bindCropHome, cropLogForm, cropPlan, summarizePlots, afterCompute, role };
+  return { navHtml, viewStart, bindStart, viewBoard, bindBoard, viewToday, bindToday, openJob, workPanel, bindWork, cropHome, bindCropHome, cropLogForm, cropPlan, summarizePlots, paintProgress, afterCompute, role, me, plots, jobsFor, pestsFor };
 }
