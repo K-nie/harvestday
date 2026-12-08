@@ -49,6 +49,17 @@ For agricultural extension agents who look after many farmers. Turn it on from t
 
 Everything is stored in IndexedDB on the phone (`js/idb.js`, `js/store.js`). Logic is in `js/officer.js` (tested in `test/officer.test.mjs`), screens in `js/officer-ui.js`. Design: phase 2 adds sign-in, sync and gateway SMS; phase 3 a district web dashboard and USSD.
 
+## Farm teams and other crops
+
+The app opens on three choices: **role** (Manager, Worker, Farmer, Extension agent), then **crop**, then **field or plot**. It remembers them; the role chip in the header goes back.
+
+- **Crops.** Maize uses the calibrated engine. Rice, sorghum, millet, tomato and pineapple use one shared estimator in `js/crops.js`: heat units from the same weather, starting values from typical durations in warm lowland Ghana, and the stage records the farm logs. These starting values are **not calibrated**, and every screen that shows their dates says so. Local day-length sorghum and millet wait for the short days near the end of the rains; pineapple harvest counts from forcing.
+- **Plot board (managers).** One row per plot with a chip for each job that is due, coming this week, or blocked: watering from a soil water balance and the rain forecast, the fertiliser routine, scouting every 7 days (4 for tomato), sprays when scouting finds a pest above threshold, weeding, pineapple forcing, and harvest from the estimate. A spray's pre-harvest interval blocks harvest; its re-entry interval shows as No entry.
+- **Today (workers).** The same jobs as a list with a Done button that opens the record form.
+- **Work records** (`f.jobs`): watering, fertiliser, spraying (product, pre-harvest days, re-entry hours, protective clothing), scouting (finding, pest), weeding, forcing, harvest (amount, last harvest). Records are never deleted, only marked as removed. A harvest inside a spray interval is saved but marked for a manager's approval.
+
+Until company accounts arrive (phase 2: Supabase sign-in and sync), plots and records stay on the phone. Rules are tested in `test/board.test.mjs` and `test/crops.test.mjs`; `node test/farm-smoke.cjs <folder>` drives the screens with Playwright without a web server.
+
 ## Version numbers
 
 The version updates itself as work is committed. `npm run build:web` (also run by `cap:sync` and CI) reads major and minor from `package.json` and adds the git commit count: `0.2` plus 14 commits gives **0.2.14**, build **14**. `scripts/version.mjs` stamps that into the web app (About sheet), Android (`versionName`/`versionCode`) and iOS (`MARKETING_VERSION`/`CURRENT_PROJECT_VERSION`). Raise major or minor in `package.json` for a milestone release. CI checks out full history so the count is right.
@@ -96,6 +107,9 @@ js/app.js                    UI: Home, Log, Plan, Ask, field setup
 js/engine.js                 estimation engine (pure functions)
 js/data.js                   API calls and offline cache
 js/simulate.js               simulated weather (example field and test build only)
+js/crops.js                  rice, sorghum, millet, tomato and pineapple: stages, starting values, routine jobs, estimator
+js/board.js                  plot board rules: watering, fertiliser, spraying intervals, scouting, weeding, forcing, harvest
+js/farm-ui.js                role, crop and field screen; manager plot board; worker Today list; recording work
 js/places-gh.js              Ghana towns for picking a field's place offline, plus online village search
 js/store.js                  fields and logs on the device
 js/learn.js                  learns each field's warmth correction; opt-in sharing queue
@@ -105,7 +119,7 @@ js/camera.js                 guided live camera with outlines and last-photo ove
 js/seedscan.js               text recognition and variety matching for seed bags
 js/varieties-gh.js           Ghana's released maize varieties (to be checked with CSIR and MoFA)
 sw.js, manifest.webmanifest  offline install
-test/                        unit tests (npm test), UI smoke tests (Playwright: ui-smoke.cjs, photo-smoke.cjs)
+test/                        unit tests (npm test), UI smoke tests (Playwright: ui-smoke.cjs, photo-smoke.cjs, farm-smoke.cjs)
 ```
 
 ## Photo walk and seed-bag scanning

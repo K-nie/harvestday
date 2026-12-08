@@ -43,7 +43,7 @@ export function createOfficer(api) {
   async function summarizeAll({ force = false } = {}) {
     if (ui.running) return;
     const today = localToday();
-    const todo = S().fields.filter((f) => !f.example && f.lat !== '' && (force || O.isStale(f, today)));
+    const todo = S().fields.filter((f) => !f.example && f.lat !== '' && (!f.crop || f.crop === 'maize') && (force || O.isStale(f, today)));
     if (!todo.length) return;
     ui.running = true; ui.progress = { done: 0, total: todo.length };
     paintProgress();
