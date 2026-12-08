@@ -31,7 +31,10 @@ const shot0 = (p, file) => p.screenshot({ path: file });
   }
   await p.goto('http://localhost:8123/');
   // first run opens on the welcome screen; open the example field from there
-  await p.waitForSelector('[data-act=demo]'); await shot0(p, `${OUT}/0-welcome.png`);
+  // the first screen now asks for a role; a farmer can open the example maize field from there
+  await p.waitForSelector('[data-role=farmer]'); await shot0(p, `${OUT}/0-welcome.png`);
+  await p.click('[data-role=farmer]');
+  await p.waitForSelector('[data-act=demo]');
   await p.click('[data-act=demo]');
   await p.waitForSelector('.big', { timeout: 20000 });
   const shot = async (n) => { await p.addStyleTag({ content: '.tabs{position:absolute;bottom:16px}' }); await p.screenshot({ path: `${OUT}/${n}.png`, fullPage: true }); };

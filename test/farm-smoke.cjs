@@ -1,0 +1,128 @@
+// Farm team smoke test: role, crop and field screen; manager plot board; recording
+// work; worker's Today list. The app files are served by Playwright itself (no web
+// server needed) and the weather APIs are mocked from the simulator.
+//   node test/farm-smoke.cjs <screenshot folder>
+const { chromium } = require('playwright');
+const path = require('path');
+const fs = require('fs');
+const ROOT = path.resolve(__dirname, '..');
+const OUT = process.argv[2] || '.';
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
+
+(async () => {
+  const { simulatedWeather } = await import(path.join(ROOT, 'js/simulate.js'));
+  const b = await chromium.launch();
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, serviceWorkers: 'block' });
+  const p = await ctx.newPage();
+  const errs = [];
+  p.on('pageerror', (e) => errs.push(e.message));
+  p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
+  await p.route('http://app.test/**', (route) => {
+    let f = new URL(route.request().url()).pathname;
+    if (f === '/') f = '/index.html';
+    const file = path.join(ROOT, f);
+    if (!file.startsWith(ROOT) || !fs.existsSync(file)) return route.fulfill({ status: 404, body: '' });
+    return route.fulfill({ body: fs.readFileSync(file), contentType: TYPES[path.extname(file)] || 'application/octet-stream' });
+  });
+  const today = new Date().toISOString().slice(0, 10);
+  const sim = simulatedWeather({ lat: 7.6, lon: -1.9, today, sowing: '2014-01-01' }).daily;
+  const series = (a, z) => { const t = Object.keys(sim).filter((d) => d >= a && d <= z).sort(); return { time: t, temperature_2m_max: t.map((d) => sim[d].tmax), temperature_2m_min: t.map((d) => sim[d].tmin), precipitation_sum: t.map((d) => sim[d].rain), et0_fao_evapotranspiration: t.map(() => 4.5), precipitation_probability_max: t.map((d) => sim[d].pop ?? 0) }; };
+  await p.route(/open-meteo\.com|isric\.org|nasa\.gov/, (route) => {
+    const u = new URL(route.request().url());
+    if (u.host.startsWith('archive')) return route.fulfill({ json: { daily: series(u.searchParams.get('start_date'), u.searchParams.get('end_date')) } });
+    if (u.host.startsWith('api.open-meteo')) { const s = new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10); const e = new Date(Date.now() + 15 * 864e5).toISOString().slice(0, 10); return route.fulfill({ json: { elevation: 250, timezone: 'Africa/Accra', daily: series(s, e) } }); }
+    if (u.host.includes('isric')) return route.fulfill({ json: { properties: { layers: ['clay', 'sand', 'soc'].map((n) => ({ name: n, unit_measure: { d_factor: 10 }, depths: [{ values: { mean: n === 'clay' ? 250 : n === 'sand' ? 500 : 110 } }] })) } } });
+    return route.abort();
+  });
+  const shot = async (n) => { await p.addStyleTag({ content: '.tabs{position:absolute;bottom:16px}' }); await p.screenshot({ path: `${OUT}/${n}.png`, fullPage: true }); };
+  const text = async () => (await p.textContent('main')).replace(/\s+/g, ' ');
+  const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+
+  await p.goto('http://app.test/');
+  await p.waitForSelector('[data-role=manager]');
+  await shot('f0-start');
+  await p.click('[data-role=manager]');
+  await p.waitForSelector('[data-crop=tomato]');
+  await p.fill('#me-name', 'Ama Mensah'); await p.dispatchEvent('#me-name', 'change');
+  await p.click('[data-crop=all]');
+  await shot('f1-start-manager');
+
+  // add three plots: tomato, pineapple, maize
+  const addPlot = async (crop, name, sowing, town, acres) => {
+    await p.click('[data-act=new-field]');
+    await p.waitForSelector('#field-form');
+    await p.check(`#field-form input[name=crop][value=${crop}]`, { force: true });
+    await p.fill('#ff-find', town); await p.click('#ff-hits [data-hit]');
+    await p.fill('#ff-acres', acres);
+    await p.fill('#ff-sow', sowing);
+    await p.fill('#ff-name', name);
+    if (crop === 'tomato') await p.screenshot({ path: `${OUT}/f2-add-plot.png` });
+    await p.click('#field-form button[type=submit]');
+    await p.waitForSelector('.tally', { timeout: 20000 });
+  };
+  await addPlot('tomato', 'Tomato block A', daysAgo(75), 'Techi', '2');
+  await addPlot('pineapple', 'Pineapple north', daysAgo(280), 'Nsawam', '5');
+  await addPlot('maize', 'Maize river plot', daysAgo(40), 'Ejura', '8');
+  await p.waitForFunction(() => !document.querySelector('#f-progress') || document.querySelector('#f-progress').hidden, null, { timeout: 60000 });
+  await p.waitForTimeout(300);
+  console.log('board:', (await text()).slice(0, 700));
+  await shot('f3-board');
+
+  // record scouting that finds fall armyworm on the maize plot
+  await p.click('.plot:has-text("Maize river plot") .job[data-job=scout]');
+  await p.waitForSelector('#job-form');
+  await p.check('#job-form input[name=finding][value=act]', { force: true });
+  await p.fill('#jf-pest', 'Fall armyworm');
+  await p.screenshot({ path: `${OUT}/f4-record-scout.png` });
+  await p.click('#job-form button[type=submit]');
+  await p.waitForTimeout(400);
+  console.log('after scout:', (await p.textContent('.plot:has-text("Maize river plot")')).replace(/\s+/g, ' '));
+
+  // spray it, with a 14-day pre-harvest interval
+  await p.click('.plot:has-text("Maize river plot") .job[data-job=spray]');
+  await p.waitForSelector('#job-form');
+  await p.fill('#jf-product', 'Emamectin benzoate 5 WG'); await p.fill('#jf-phi', '14'); await p.fill('#jf-rei', '12');
+  await p.check('#job-form input[name=ppe]', { force: true });
+  await p.click('#job-form button[type=submit]');
+  await p.waitForTimeout(400);
+  console.log('after spray:', (await p.textContent('.plot:has-text("Maize river plot")')).replace(/\s+/g, ' '));
+
+  // open the tomato plot's field screen
+  await p.click('.plot-head:has-text("Tomato block A")');
+  await p.waitForSelector('.big', { timeout: 20000 });
+  await p.waitForTimeout(300);
+  console.log('tomato field:', (await text()).slice(0, 600));
+  await shot('f5-tomato-field');
+  await p.goto('http://app.test/#log'); await p.waitForSelector('#log-form');
+  await shot('f6-tomato-record');
+  await p.goto('http://app.test/#plan'); await p.waitForTimeout(300);
+  await shot('f7-tomato-plan');
+
+  // pineapple field screen
+  await p.goto('http://app.test/#board'); await p.waitForSelector('.tally');
+  await p.click('.plot-head:has-text("Pineapple north")');
+  await p.waitForSelector('.big', { timeout: 20000 }); await p.waitForTimeout(300);
+  console.log('pineapple field:', (await text()).slice(0, 500));
+  await shot('f8-pineapple-field');
+
+  // switch to worker
+  await p.click('#role-switch');
+  await p.waitForSelector('[data-role=worker]');
+  await p.click('[data-role=worker]');
+  await p.click('[data-go=today]');
+  await p.waitForSelector('.todo, .panel', { timeout: 20000 }); await p.waitForTimeout(300);
+  console.log('today:', (await text()).slice(0, 500));
+  await shot('f9-worker-today');
+
+  // farmer: a maize field still opens on the maize screen
+  await p.click('#role-switch');
+  await p.click('[data-role=farmer]');
+  await p.click('[data-crop=maize]');
+  await p.click('.plotpick [data-field]');
+  await p.waitForSelector('.ruler', { timeout: 20000 });
+  console.log('maize field:', (await text()).slice(0, 200));
+  await shot('f10-farmer-maize');
+
+  console.log('errors', errs.filter((e) => !/Failed to load resource/.test(e)));
+  await b.close();
+})();
