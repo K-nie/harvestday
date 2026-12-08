@@ -11,7 +11,8 @@ import * as Walk from './photowalk.js';
 import * as Photos from './photos.js';
 import { createOfficer, OFFICER_ROUTES } from './officer-ui.js';
 import * as Crops from './crops.js';
-import { createFarm, FARM_ROUTES, ROLES, CROP_ICON } from './farm-ui.js';
+import { createFarm, FARM_ROUTES, ROLES, CROP_ICON, TEAM_ROLES } from './farm-ui.js';
+import { createDash } from './dash-ui.js';
 
 export const APP_NAME = 'HarvestDay';
 
@@ -50,7 +51,7 @@ function homeRoute() {
   return ROLES[r].home;
 }
 const route = () => location.hash.slice(1) || homeRoute();
-const team = () => state.role === 'manager' || state.role === 'worker';
+const team = () => TEAM_ROLES.includes(state.role);
 
 // ---------- computing ----------
 async function refresh({ force = false } = {}) {
@@ -142,12 +143,19 @@ function render() {
     return;
   }
   if (FARM_ROUTES.includes(r) && !off) {
-    $('#fs-name').textContent = r === 'start' ? 'Choose your role' : state.crop && state.crop !== 'all' ? `${Crops.CROPS[state.crop].label} plots` : 'All plots';
+    $('#fs-name').textContent = r === 'start' ? 'Choose your role' : r === 'board' && state.crop && state.crop !== 'all' ? `${Crops.CROPS[state.crop].label} plots` : (state.farm?.name || 'All plots');
     $('#field-switch').setAttribute('aria-label', 'Choose a field or plot');
     $('#place').textContent = r === 'start' ? 'Welcome' : `${state.fields.filter((x) => !x.example).length} plots`;
     paintScene(null, true);
     const v = $('#view');
-    const views = { start: [farm.viewStart, farm.bindStart], board: [() => farm.viewBoard(), farm.bindBoard], today: [() => farm.viewToday(), farm.bindToday] };
+    const views = {
+      start: [farm.viewStart, farm.bindStart], board: [() => farm.viewBoard(), farm.bindBoard],
+      today: [dash.viewToday, dash.bindToday], dash: [dash.viewDash, dash.bindDash], team: [dash.viewTeam, dash.bindTeam],
+      money: [dash.viewMoney, dash.bindMoney], more: [dash.viewMore, dash.bindMore], record: [dash.viewRecord, dash.bindRecord], week: [dash.viewWeek, dash.bindWeek],
+    };
+    // screens that belong to another role send you to your own home
+    const allowed = { manager: ['dash', 'board', 'team', 'money', 'more', 'record'], supervisor: ['today', 'board', 'team', 'record'], worker: ['today', 'record', 'week'] }[state.role];
+    if (r !== 'start' && (!allowed || !allowed.includes(r))) { location.replace(`#${state.role && ROLES[state.role] ? ROLES[state.role].home : 'start'}`); return; }
     const [view, bind] = views[r];
     v.innerHTML = r === 'start' ? view() : `${notices()}${view()}`;
     bindCommon(null);
@@ -164,11 +172,15 @@ function render() {
   if (!f || (off && f.example && !state.fields.some((x) => !x.example))) { if (off) { location.hash = '#farms'; return; } location.hash = '#start'; return; }
   const views = { home: viewHome, log: viewLog, plan: viewPlan, ask: viewAsk, photos: Walk.viewPhotos };
   if (!Crops.isMaize(f) && r === 'photos') { location.hash = '#log'; return; }
-  v.innerHTML = `<div class="wrap">${off ? officer.fieldBar(f) : ''}${notices()}${(views[r] || viewHome)(f)}</div>`;
+  const farmerHome = !off && !team() && (r === 'home' || !views[r]) && !f.example;
+  let body = (views[r] || viewHome)(f);
+  if (farmerHome) body = `${dash.farmerTop(f)}${body.replace('<!--farmer-mid-->', dash.farmerMid(f))}${dash.farmerBottom(f)}`;
+  v.innerHTML = `<div class="wrap">${off ? officer.fieldBar(f) : ''}${notices()}${body}</div>`;
   $('#view').dataset.crop = Crops.cropOf(f);
   bindCommon(f);
   if (off) officer.bindFieldBar(f);
   binders[r]?.(f);
+  if (farmerHome) dash.bindFarmer(v, f);
 }
 
 function paintRoleChip() {
@@ -393,7 +405,7 @@ function viewHome(f) {
       <p class="small muted">"Likely" holds 8 in 10 outcomes. "Almost certainly" held the true date 98 times in 100 in tests.</p>
     </div>
   </details>
-
+  <!--farmer-mid-->
   <div class="stack">
     <section class="glass panel" aria-labelledby="adv">
       <div class="panel-head"><div class="panel-title" id="adv">Today on your field</div><span class="pill">${fmt(est.today, { weekday: 'short', day: 'numeric', month: 'short' })}</span></div>
@@ -579,6 +591,7 @@ function openFieldForm(existing, { farmerId } = {}) {
       </details>
     </fieldset>
     ${off || team() ? `<label class="field" for="ff-acres"><span>Size in acres <span class="hint" style="text-transform:none;letter-spacing:0">optional</span></span><input id="ff-acres" name="acres" value="${esc(f.acres ?? '')}" inputmode="decimal" pattern="\\d{1,4}(\\.\\d{1,2})?" maxlength="7"></label>` : ''}
+    ${team() ? `<label class="field" for="ff-block"><span>Block or area <span class="hint" style="text-transform:none;letter-spacing:0">optional, for supervisors</span></span><input id="ff-block" name="block" value="${esc(f.block ?? '')}" maxlength="30" list="ff-blocks" placeholder="For example North block"><datalist id="ff-blocks">${[...new Set(state.fields.map((x) => x.block).filter(Boolean))].map((b) => `<option>${esc(b)}</option>`).join('')}</datalist></label>` : ''}
     <label class="field" for="ff-sow"><span id="ff-sow-label">Sowing date</span><input type="date" id="ff-sow" name="sowing" value="${esc(f.sowing)}" required><span class="hint" id="ff-sow-hint">A future date gives you a plan.</span></label>
     <div id="ff-other-crop" hidden>
       <label class="field" for="ff-var-free"><span>Variety <span class="hint">optional</span></span><input id="ff-var-free" name="varietyFree" maxlength="40" value="${esc(Crops.isMaize(f) ? '' : f.variety || '')}" autocomplete="off"></label>
@@ -749,6 +762,7 @@ function openFieldForm(existing, { farmerId } = {}) {
     const cls = maize ? form.querySelector('#ff-maize input[name=cls]:checked')?.value || 'unknown' : form.querySelector('#ff-types input:checked')?.value || 'unknown';
     const data = { name: form.name.value.trim() || defaultName(form.place.value.trim()), lat, lon, elev, place: form.place.value.trim(), sowing: form.sowing.value, cls, variety, crop };
     if (form.acres) data.acres = form.acres.value.trim() === '' ? undefined : +form.acres.value;
+    if (form.block) data.block = form.block.value.trim() || undefined;
     if (bag && maize) data.seedBag = { variety: bag.variety, lot: bag.lot, matched: bag.variety && bag.variety === variety ? 'scan' : 'typed', score: bag.score, reader: bag.reader, scannedAt: bag.scannedAt };
     let target = existing;
     if (existing) Object.assign(existing, data, { example: false });
@@ -1027,6 +1041,10 @@ const farm = createFarm({
   openOfficerSetup: () => officer.openSetup(),
   afterJob: (f) => { if (f.id === active()?.id && ctx.wx) compute(); render(); },
 });
+const dash = createDash({
+  APP_NAME, esc, fmt, fmtRange, toast, openSheet, closeSheet, localToday, openField, route, render, persist, saveFile, active,
+  state: () => state, uid: Store.uid,
+}, farm);
 
 // ---------- boot ----------
 Walk.init({
