@@ -262,3 +262,28 @@ export function moneyCsv(entries, fields) {
   }
   return rows.join('\n');
 }
+
+// ---------- season report per plot: costs, sales and harvest ----------
+export function plotReport(fields, entries, from) {
+  return fields.map((f) => {
+    const mine = entries.filter((e) => !e.void && e.plot === f.id && e.date >= from);
+    const spent = mine.filter((e) => e.kind !== 'in').reduce((a, e) => a + (+e.amount || 0), 0);
+    const sold = mine.filter((e) => e.kind === 'in').reduce((a, e) => a + (+e.amount || 0), 0);
+    const harvested = {};
+    for (const j of live(f)) if (j.type === 'harvest' && j.qty > 0 && j.date >= from) harvested[j.unit] = (harvested[j.unit] || 0) + j.qty;
+    const [unit, qty] = Object.entries(harvested).sort((a, b) => b[1] - a[1])[0] || [];
+    return { f, spent, sold, harvested, perAcre: +f.acres > 0 ? spent / +f.acres : null, perUnit: qty ? { unit, cost: spent / qty } : null };
+  }).filter((r) => r.spent || r.sold || Object.keys(r.harvested).length);
+}
+
+// ---------- records for buyers and certification (spray log, all work) ----------
+export function recordsCsv(fields, { type = null } = {}) {
+  const q = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`;
+  const head = ['date', 'time', 'plot', 'crop', 'work', 'product', 'amount', 'unit', 'pest', 'no_harvest_days', 'no_entry_hours', 'ppe', 'by', 'approved_by', 'note'];
+  const rows = [head.join(',')];
+  const all = fields.flatMap((f) => live(f).filter((j) => !type || j.type === type).map((j) => ({ f, j }))).sort((a, b) => a.j.date.localeCompare(b.j.date));
+  for (const { f, j } of all) {
+    rows.push([j.date, j.time || '', q(f.name), cropOf(f), j.type, q(j.product), j.qty ?? '', j.unit || '', q(j.pest), Number.isFinite(j.phi) ? j.phi : '', j.rei ?? '', j.type === 'spray' ? (j.ppe ? 'yes' : 'no') : '', q(j.by), q(j.approved?.by), q(j.note)].join(','));
+  }
+  return rows.join('\n');
+}

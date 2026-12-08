@@ -9,6 +9,7 @@ import * as E from './engine.js';
 import * as B from './board.js';
 import * as C from './crops.js';
 import * as D from './dash.js';
+import * as G from './guide.js';
 import { ICON, CROP_ICON } from './farm-ui.js';
 
 const SEEN_ICON = { pest: 'bug', weeds: 'hoe', dry: 'drop', ripe: 'basket', theft: 'alert', tool: 'tool' };
@@ -294,6 +295,7 @@ export function createDash(api, farm) {
         ${m.n ? `<div class="two money2"><div><small>Spent</small><b>${D.cedis(m.spent)}</b></div><div><small>Sold</small><b>${D.cedis(m.sold)}</b></div></div>
           <p class="small muted">${Object.entries(m.out).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${esc(D.SPEND[k] || k)} ${D.cedis(v)}`).join(' · ')}</p>` : '<p class="muted">No costs or sales recorded yet.</p>'}
       </section>
+      ${buyList(fields, today, 21)}
       <section class="glass panel" aria-labelledby="ac-h">
         <div class="panel-head"><div class="panel-title" id="ac-h">Latest from the field</div></div>
         ${feed.length ? `<ul class="feed">${feed.map((r) => `<li><span class="circle">${ico(r.kind === 'seen' ? SEEN_ICON[r.type] : B.JOB_TYPES[r.type]?.icon)}</span><span><b>${esc(r.by || 'Someone')}</b> ${r.kind === 'seen' ? `saw ${esc(D.SEEN[r.type]?.label.toLowerCase() || r.type)}` : esc(jobLabel(r.type).toLowerCase())} on ${esc(r.f.name)}${r.kind === 'seen' && r.s.note ? `: ${esc(r.s.note)}` : r.kind === 'job' && recWhat(r.j) ? ` · ${esc(recWhat(r.j))}` : ''}<small>${fmt(r.date)}</small></span></li>`).join('')}</ul>` : '<p class="muted">Records from the team will show here.</p>'}
@@ -350,6 +352,21 @@ export function createDash(api, farm) {
     if (sp) sp.onchange = () => { farmInfo().showPay = sp.checked; save(); };
   }
 
+  // ---------- inputs to buy, from every plot's guide ----------
+  function buyList(fields, today, within = 60) {
+    const need = G.inputsNeeded(fields, { today, within });
+    if (!need.length) return '';
+    return `<section class="glass panel"><div class="panel-head"><div class="panel-title">Inputs needed, next ${within} days</div></div>
+      <ul class="feed">${need.map((x) => `<li><span class="circle">${ICON.sack}</span><span><b>${x.total ? `${x.total.toLocaleString('en-GB')} ${esc(x.unit)}` : ''}</b> ${esc(x.item)}${x.unknownSize ? ' <span class="pill warnpill">plot size missing</span>' : ''}<small>From ${fmt(x.first)} · ${esc([...new Set(x.plots)].join(', '))}</small></span></li>`).join('')}</ul>
+      <p class="small muted">From each plot's crop guide and size. Check the store before buying.</p></section>`;
+  }
+
+  function reportHtml(rows) {
+    if (!rows.length) return '';
+    return `<section class="glass panel"><div class="panel-title">By plot</div><table class="prod"><thead><tr><th>Plot</th><th>Spent</th><th>Sold</th><th>Harvested</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.f.name)}<small>${r.perAcre != null ? `${D.cedis(r.perAcre)} an acre` : ''}</small></td><td>${D.cedis(r.spent)}</td><td>${D.cedis(r.sold)}</td><td>${Object.entries(r.harvested).map(([u, q]) => `${q} ${esc(u)}`).join(', ') || '–'}${r.perUnit ? `<small>${D.cedis(r.perUnit.cost)} cost a ${esc(r.perUnit.unit.replace(/s$/, ''))}</small>` : ''}</td></tr>`).join('')}</tbody></table>
+      <p class="small muted">Costs and sales tied to a plot. Whole-farm costs are left out.</p></section>`;
+  }
+
   // ---------- manager: Money ----------
   function viewMoney() {
     const today = localToday();
@@ -363,8 +380,10 @@ export function createDash(api, farm) {
       <div class="stack">
         <div class="two money2 glass panel"><div><small>Spent</small><b>${D.cedis(m.spent)}</b></div><div><small>Sold</small><b>${D.cedis(m.sold)}</b></div><div><small>${m.sold - m.spent >= 0 ? 'Ahead' : 'Behind'}</small><b>${D.cedis(Math.abs(m.sold - m.spent))}</b></div></div>
         <div class="two"><button class="btn lime" data-money="out">${ICON.plus}Add a cost</button><button class="btn" data-money="in">${ICON.plus}Add a sale</button></div>
+        ${buyList(fields, today)}
         ${m.spent ? `<section class="glass panel"><div class="panel-title">Where it went</div><ul class="bars">${Object.entries(m.out).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<li><span>${esc(D.SPEND[k] || k)}</span><i style="width:${(v / max * 100).toFixed(1)}%"></i><b>${D.cedis(v)}</b></li>`).join('')}</ul></section>` : ''}
         ${m.perAcre.length ? `<section class="glass panel"><div class="panel-title">Cost per acre</div><dl class="stagelist">${m.perAcre.map((c) => `<dt>${esc(C.CROPS[c.crop].label)} · ${c.acres} ac</dt><dd>${D.cedis(c.perAcre)} an acre${c.sold ? ` · sold ${D.cedis(c.sold)}` : ''}</dd>`).join('')}</dl>${m.unsplit ? `<p class="small muted">${D.cedis(m.unsplit)} of whole-farm costs is not split between crops.</p>` : ''}</section>` : ''}
+        ${reportHtml(D.plotReport(fields, money(), from))}
         <section class="glass panel"><div class="panel-head"><div class="panel-title">Entries</div>${list.length ? '<button class="linkbtn" data-act="csv">Export for a spreadsheet</button>' : ''}</div>
           ${list.length ? `<ul class="records">${list.map((e) => `<li><div class="d"><b>${fmt(e.date, { day: 'numeric' })}</b><small>${fmt(e.date, { month: 'short' })}</small></div><div><b style="font-weight:500">${e.kind === 'in' ? 'Sale' : esc(D.SPEND[e.cat] || e.cat)} · ${D.cedis(e.amount)}</b><div class="small muted">${esc(byId(e.plot)?.name || 'Whole farm')}${e.note ? ` · ${esc(e.note)}` : ''}</div></div><button class="x" data-void-money="${e.id}" aria-label="Remove entry">✕</button></li>`).join('')}</ul>` : '<p class="muted">Record fertiliser, chemicals, seed, labour, equipment, transport and marketing here, against a plot when you can.</p>'}
         </section>
@@ -393,6 +412,8 @@ export function createDash(api, farm) {
           <li><button data-go="plan"><span class="circle">${ICON.week}</span><span><b>Season plan</b><small>${esc(f.name)}</small></span>${ICON.chev}</button></li>
           <li><button data-go="ask"><span class="circle">${ICON.eye}</span><span><b>Ask</b><small>Questions about a plot</small></span>${ICON.chev}</button></li>` : ''}
           <li><button data-go="record"><span class="circle">${ICON.pen}</span><span><b>Record work or a sighting</b><small>As a manager</small></span>${ICON.chev}</button></li>
+          <li><button data-export="spray"><span class="circle">${ICON.spray}</span><span><b>Spray records</b><small>For buyers and certification, as a spreadsheet</small></span>${ICON.chev}</button></li>
+          <li><button data-export="all"><span class="circle">${ICON.list}</span><span><b>All work records</b><small>Every plot, as a spreadsheet</small></span>${ICON.chev}</button></li>
           <li><button data-act="new-field"><span class="circle">${ICON.plus}</span><span><b>Add a plot</b><small>Crop, place, size and block</small></span>${ICON.chev}</button></li>
           <li><button data-go="start"><span class="circle">${ICON.manager}</span><span><b>Change role or crop</b><small>Manager, supervisor, worker, farmer, agent</small></span>${ICON.chev}</button></li>
         </ul>
@@ -403,6 +424,7 @@ export function createDash(api, farm) {
     const n = v.querySelector('#farm-name');
     if (n) n.onchange = () => { farmInfo().name = n.value.trim(); save(); };
     v.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => { location.hash = `#${b.dataset.go}`; });
+    v.querySelectorAll('[data-export]').forEach((b) => b.onclick = () => api.saveFile(`harvestday-${b.dataset.export === 'spray' ? 'spray-records' : 'work-records'}-${localToday()}.csv`, D.recordsCsv(plots(), { type: b.dataset.export === 'spray' ? 'spray' : null }), 'text/csv'));
   }
 
   // ---------- worker and supervisor: Today ----------
@@ -428,14 +450,19 @@ export function createDash(api, farm) {
     const t = x.kind === 'task' ? x.t : null;
     const gear = D.GEAR[x.job];
     const where = [x.f.block, x.f.place].filter(Boolean).join(' · ');
+    const prog = G.programme(x.f, { today });
+    const st = (t?.step && prog.find((s) => s.id === t.step)) || G.stepFor(x.f, x.job, today);
+    const pests = x.job === 'scout' ? G.pestsNow(x.f, today) : [];
     return `<section class="glass nextjob" aria-labelledby="nj-h">
       <div class="nj-top"><span class="circle big">${ico(B.JOB_TYPES[x.job]?.icon)}</span><div><small>${t?.status === 'started' ? 'Doing now' : 'Next job'}${t && x.late > 0 ? ` · ${x.late} day${x.late === 1 ? '' : 's'} late` : ''}</small><h2 id="nj-h">${esc(jobVerb(x.job))} · ${esc(x.f.name)}</h2></div></div>
       <dl class="nj">
         ${where ? `<dt>Where</dt><dd>${esc(where)}</dd>` : ''}
         <dt>What</dt><dd>${esc(t ? [t.note, `${C.profileOf(x.f).label}${x.f.acres ? `, ${x.f.acres} acres` : ''}`].filter(Boolean).join('. ') : x.why)}</dd>
-        ${t?.amount ? `<dt>How much</dt><dd>${esc(t.amount)}</dd>` : ''}
-        ${gear ? `<dt>Wear or bring</dt><dd>${esc(gear)}</dd>` : ''}
+        ${t?.amount ? `<dt>How much</dt><dd>${esc(t.amount)}</dd>` : st?.amounts.length ? `<dt>How much</dt><dd>${st.amounts.map((a) => esc(a.total != null ? `${a.total} ${a.unit} ${a.item}` : `${a.qty} ${a.unit} an acre, ${a.item}`)).join('; ')}</dd>` : ''}
+        ${st?.gear || gear ? `<dt>Wear or bring</dt><dd>${esc(st?.gear || gear)}</dd>` : ''}
       </dl>
+      ${st && !t?.checks?.length ? `<div class="how"><b>How</b><ol>${st.how.map((h) => `<li>${esc(h)}</li>`).join('')}</ol></div>` : ''}
+      ${pests.length ? `<div class="how"><b>Look for</b><ul>${pests.map((p) => `<li><b>${esc(p.name)}:</b> ${esc(p.look)}${p.count ? ` Count ${p.count.n} plants.` : ''}</li>`).join('')}</ul></div>` : ''}
       ${t?.checks?.length ? `<ul class="checks">${t.checks.map((c, i) => `<li><label><input type="checkbox" data-check="${i}" ${c.done ? 'checked' : ''}> ${esc(c.t)}</label></li>`).join('')}</ul>` : ''}
       <div class="nj-btns">
         ${t && t.status === 'planned' ? `<button class="btn" data-start="${t.id}">Start</button>` : ''}
@@ -520,6 +547,7 @@ export function createDash(api, farm) {
     <section class="glass panel" aria-labelledby="tw-h"><div class="panel-head"><div class="panel-title" id="tw-h">This week</div></div>
       ${jobs.length ? `<ul class="todo">${jobs.map((j) => `<li class="${j.state}"><span class="circle">${ico(B.JOB_TYPES[j.job]?.icon)}</span><span><b>${esc(j.title)}</b><small>${esc(j.why)}</small></span>${j.state === 'blocked' ? '<span class="pstate blocked">Wait</span>' : `<button class="btn sm ${j.state === 'due' ? 'lime' : ''}" data-fjob="${j.job}">Done</button>`}</li>`).join('')}</ul>` : '<p class="muted">Nothing needed this week. Keep logging what you see.</p>'}
     </section>
+    <a class="btn guidebtn" href="#guide">${ICON.list}${esc(C.profileOf(f).label)} guide: what to do, when and how much</a>
     <section class="glass panel" aria-labelledby="wx-h"><div class="panel-head"><div class="panel-title" id="wx-h">Weather, 7 days</div></div>${weatherStrip(f.plot?.week)}${D.sprayLine(f.plot?.week) ? `<p class="small muted">${esc(D.sprayLine(f.plot.week).text)}</p>` : ''}</section>`;
   }
   function farmerBottom(f) {

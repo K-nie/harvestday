@@ -74,6 +74,8 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
   await p.waitForSelector('#job-form');
   await p.check('#job-form input[name=finding][value=act]', { force: true });
   await p.fill('#jf-pest', 'Fall armyworm');
+  await p.fill('#jf-count', '28');
+  console.log('verdict:', await p.textContent('#jf-verdict'));
   await p.screenshot({ path: `${OUT}/f4-record-scout.png` });
   await p.click('#job-form button[type=submit]');
   await p.waitForTimeout(400);
@@ -98,6 +100,10 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
   await shot('f6-tomato-record');
   await p.goto('http://app.test/#plan'); await p.waitForTimeout(300);
   await shot('f7-tomato-plan');
+  await p.goto('http://app.test/#guide'); await p.waitForSelector('.guide');
+  await p.$$eval('.guide details', (ds) => ds.slice(0, 3).forEach((d) => { d.open = true; }));
+  console.log('tomato guide:', (await text()).slice(0, 500));
+  await shot('g1-tomato-guide');
 
   // pineapple field screen
   await p.goto('http://app.test/#board'); await p.waitForSelector('.tally');
@@ -197,6 +203,14 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
   await p.waitForTimeout(400);
   console.log('maize field:', (await text()).slice(0, 900));
   await shot('f10-farmer-maize');
+  await p.goto('http://app.test/#guide'); await p.waitForSelector('.guide');
+  await p.$$eval('.gpest', (ds) => { ds[0].open = true; });
+  await shot('g2-maize-guide');
+  await p.goto('http://app.test/#money');
+  await p.click('#role-switch'); await p.click('[data-role=manager]'); await p.click('[data-go=dash]'); await p.waitForSelector('.counts');
+  await p.goto('http://app.test/#money'); await p.waitForSelector('[data-money=out]'); await p.waitForTimeout(300);
+  console.log('money with inputs:', (await text()).slice(0, 500));
+  await shot('d4-money');
 
   console.log('errors', errs.filter((e) => !/Failed to load resource/.test(e)));
   await b.close();

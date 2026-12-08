@@ -119,3 +119,13 @@ test('money: totals by category, cost per acre and the spreadsheet export', () =
   assert.equal(D.cedis(1240.4), 'GH¢ 1,240');
   assert.equal(D.monday('2026-12-13'), '2026-12-07');
 });
+
+test('season report per plot and the spray log export', () => {
+  const f = plot({ id: 'a', name: 'A', acres: 2, jobs: [{ type: 'harvest', date: '2026-12-01', qty: 40, unit: 'bags', by: 'Kofi' }, { type: 'spray', date: '2026-11-01', time: '07:10', product: 'X, 5 WG', phi: 14, rei: 12, ppe: true, by: 'Ama', approved: { by: 'Ama' } }] });
+  const rows = D.plotReport([f, plot({ id: 'b' })], [{ kind: 'out', amount: 1000, date: '2026-11-01', plot: 'a' }, { kind: 'in', amount: 3000, date: '2026-12-02', plot: 'a' }], '2026-09-01');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].perAcre, 500); assert.deepEqual(rows[0].perUnit, { unit: 'bags', cost: 25 });
+  const csv = D.recordsCsv([f], { type: 'spray' }).split('\n');
+  assert.equal(csv.length, 2);
+  assert.equal(csv[1], '2026-11-01,07:10,"A",maize,spray,"X, 5 WG",,,"",14,12,yes,"Ama","Ama",""');
+});

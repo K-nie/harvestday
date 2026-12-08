@@ -3,6 +3,7 @@
 // can be tested on its own (test/board.test.mjs).
 import * as E from './engine.js';
 import { profileOf, cropOf, CROPS, nice } from './crops.js';
+import { routine } from './guide.js';
 
 // Work a farm team records against a plot. Kept apart from the stage records
 // (f.logs), which feed the maturity estimate.
@@ -68,7 +69,9 @@ export function waterUse(f, days, { awc = 140, today }) {
 // The jobs one plot needs. ctx: { today, est (crop estimate or maize summary), water (from waterUse), rainSoon (mm, next 3 days) }
 // Returns [{ job, state, title, why, date }] in board order.
 export function plotJobs(f, { today, est = null, water = null, rainSoon = null, now = new Date(`${today}T12:00:00`) } = {}) {
-  const P = profileOf(f), J = P.jobs, crop = cropOf(f);
+  const P = profileOf(f), crop = cropOf(f);
+  const R = routine(crop);
+  const J = R ? { ...P.jobs, feed: R.feed, weedAt: R.weedAt } : P.jobs;
   const age = since(f.sowing, today);
   const out = [];
   const push = (job, state, title, why = '', date = null) => out.push({ job, state, title, why, date });
@@ -125,7 +128,7 @@ export function plotJobs(f, { today, est = null, water = null, rainSoon = null, 
     if (done) continue;
     const left = E.diffDays(d, today);
     if (left < -21) continue; // long missed; not worth nagging
-    if (left <= 0) push('feed', 'due', step.label, `Planned for day ${step.day}`, d);
+    if (left <= 0) push('feed', 'due', step.label, step.day === 0 ? 'At sowing or planting' : `Planned for day ${step.day}`, d);
     else if (left <= 7) push('feed', 'soon', step.label, `On ${nice(d)}`, d);
     break;
   }

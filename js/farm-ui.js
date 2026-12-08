@@ -5,6 +5,7 @@ import * as E from './engine.js';
 import * as B from './board.js';
 import * as C from './crops.js';
 import * as D from './dash.js';
+import * as G from './guide.js';
 import { loadWeather } from './data.js';
 
 export const ROLES = {
@@ -274,7 +275,7 @@ export function createFarm(api) {
   }
 
   // ---------- recording work ----------
-  function openJob(f, type = 'scout', { task = null } = {}) {
+  function openJob(f, type = 'scout', { task = null, step = null } = {}) {
     const list = plots('all');
     if (!list.length) { toast('Add a plot first.'); return; }
     f ||= api.active() && !api.active().example ? api.active() : list[0];
@@ -299,8 +300,10 @@ export function createFarm(api) {
         <label class="field" for="jf-rei"><span>Hours before re-entry <span class="hint">from label</span></span><input id="jf-rei" name="rei" inputmode="numeric" pattern="\\d{1,3}" placeholder="0"></label>
       </div>
       <div data-for="spray"><label class="toggle"><input type="checkbox" name="ppe"> Protective clothing worn</label></div>
+      <div data-for="scout" id="jf-look"></div>
+      <div data-for="scout" id="jf-countbox" hidden><label class="field" for="jf-count"><span id="jf-count-label">How many plants?</span><input id="jf-count" name="count" inputmode="numeric" pattern="\\d{1,3}"></label><p class="small" id="jf-verdict" role="status"></p></div>
       <fieldset data-for="scout"><legend>What was found?</legend><div class="tiles three">${Object.entries(B.FINDINGS).map(([k, l]) => `<label><input type="radio" name="finding" value="${k}" ${k === 'none' ? 'checked' : ''}><b>${l}</b></label>`).join('')}</div></fieldset>
-      <div data-for="scout spray"><label class="field" for="jf-pest"><span>Pest or disease <span class="hint">optional</span></span><input id="jf-pest" name="pest" maxlength="60" list="jf-pests"></label><datalist id="jf-pests">${pestsFor(crop).map((p) => `<option>${esc(p)}</option>`).join('')}</datalist></div>
+      <div data-for="scout spray"><label class="field" for="jf-pest"><span>Pest or disease <span class="hint">optional</span></span><input id="jf-pest" name="pest" maxlength="60" list="jf-pests"></label><datalist id="jf-pests"></datalist></div>
       <div data-for="harvest"><label class="toggle"><input type="checkbox" name="final"> Last harvest of this season</label></div>
       <label class="field" for="jf-note"><span>Note <span class="hint">optional</span></span><input id="jf-note" name="note" maxlength="140"></label>
       <p class="small warnline" id="jf-warn" role="status" hidden></p>
@@ -326,9 +329,30 @@ export function createFarm(api) {
       const w = document.getElementById('jf-warn');
       w.textContent = chk.warn || ''; w.hidden = !chk.warn;
     };
-    form.querySelectorAll('input[name=type]').forEach((r) => r.onchange = sync);
+    // scouting: the pests to look for now, and a count that decides for the worker
+    const plotNow = () => S().fields.find((x) => x.id === form.plot.value);
+    const guidePest = () => { const pl = plotNow(); const name = form.pest.value.trim().toLowerCase(); return (G.GUIDES[C.cropOf(pl)]?.pests || []).find((p) => p.name.toLowerCase() === name) || null; };
+    const lookFor = () => {
+      const pl = plotNow(); const now = G.pestsNow(pl, today);
+      document.getElementById('jf-pests').innerHTML = [...new Set([...(G.GUIDES[C.cropOf(pl)]?.pests || []).map((p) => p.name), ...pestsFor(C.cropOf(pl))])].map((p) => `<option>${esc(p)}</option>`).join('');
+      document.getElementById('jf-look').innerHTML = now.length ? `<p class="small"><b>Look for now:</b></p><ul class="looklist">${now.map((p) => `<li><button type="button" class="linkbtn" data-pickpest="${esc(p.name)}">${esc(p.name)}</button><small>${esc(p.look)}</small></li>`).join('')}</ul>` : '';
+      document.querySelectorAll('[data-pickpest]').forEach((b) => b.onclick = () => { form.pest.value = b.dataset.pickpest; countFor(); });
+    };
+    const countFor = () => {
+      const p = guidePest(), box = document.getElementById('jf-countbox');
+      box.hidden = !p?.count || form.type.value !== 'scout';
+      if (!p?.count) return;
+      document.getElementById('jf-count-label').textContent = `Of ${p.count.n} plants checked, how many had ${p.count.of.replace(/^plants with /, '')}?`;
+      const j = G.judgeCount(p, form.count.value.trim() === '' ? NaN : +form.count.value);
+      document.getElementById('jf-verdict').textContent = j ? j.text : '';
+      document.getElementById('jf-verdict').className = `small ${j?.finding === 'act' ? 'warnline' : ''}`;
+      if (j) { const r = form.querySelector(`input[name=finding][value=${j.finding}]`); if (r) r.checked = true; }
+    };
+    form.pest.oninput = countFor; form.count.oninput = countFor;
+    lookFor(); countFor();
+    form.querySelectorAll('input[name=type]').forEach((r) => r.onchange = () => { sync(); countFor(); });
     form.date.onchange = warnFor;
-    form.plot.onchange = () => { const p = S().fields.find((x) => x.id === form.plot.value); const ok = C.cropOf(p) === 'pineapple'; form.querySelector('input[value=force]')?.closest('label')?.toggleAttribute('hidden', !ok); sync(); };
+    form.plot.onchange = () => { const p = S().fields.find((x) => x.id === form.plot.value); const ok = C.cropOf(p) === 'pineapple'; form.querySelector('input[value=force]')?.closest('label')?.toggleAttribute('hidden', !ok); sync(); lookFor(); countFor(); };
     sync();
     form.onsubmit = (e) => {
       e.preventDefault();
@@ -340,6 +364,8 @@ export function createFarm(api) {
       if (t === 'spray') { job.phi = form.phi.value.trim() === '' ? NaN : +form.phi.value; job.rei = +form.rei.value || 0; job.ppe = form.ppe.checked; job.time = new Date().toTimeString().slice(0, 5); }
       if (t === 'scout') job.finding = form.finding.value;
       if (['scout', 'spray'].includes(t) && form.pest.value.trim()) job.pest = form.pest.value.trim();
+      if (t === 'scout' && guidePest()?.count && form.count.value.trim() !== '') job.count = { seen: +form.count.value, n: guidePest().count.n };
+      if (step) job.step = step; else if (task?.step) job.step = task.step;
       if (t === 'harvest' && form.final.checked) job.final = true;
       const chk = B.checkJob(plot, job);
       if (!chk.ok) { toast(chk.msg); return; }
@@ -371,7 +397,7 @@ export function createFarm(api) {
     if (!jobs.length) return '<p class="muted">No work recorded yet.</p>';
     return `<ul class="records">${jobs.slice(0, 40).map((j) => {
       const what = [j.product, j.qty != null ? `${j.qty} ${j.unit}` : '', j.type === 'scout' ? B.FINDINGS[j.finding] : '', j.pest, j.type === 'spray' && j.phi > 0 ? `no harvest for ${j.phi} days` : '', j.final ? 'last harvest' : ''].filter(Boolean).join(' · ');
-      return `<li><div class="d"><b>${fmt(j.date, { day: 'numeric' })}</b><small>${fmt(j.date, { month: 'short' })}</small></div><div><b style="font-weight:500">${esc(B.JOB_TYPES[j.type]?.label || j.type)}</b>${j.approved ? ' <span class="pill okpill">Approved</span>' : j.needsApproval ? ' <span class="pill warnpill">Needs approval</span>' : D.needsLook(j) ? ' <span class="pill">Waiting for approval</span>' : ''}${j.query && !j.query.reply ? ` <span class="pill warnpill">Question: ${esc(j.query.msg)}</span>` : ''}${what ? `<div class="small muted">${esc(what)}</div>` : ''}<div class="small muted">${esc(j.by || '')}${j.note ? ` · ${esc(j.note)}` : ''}</div></div><button class="x" data-void="${j.id}" aria-label="Remove ${esc(B.JOB_TYPES[j.type]?.label || '')} record from ${fmt(j.date)}">✕</button></li>`;
+      return `<li><div class="d"><b>${fmt(j.date, { day: 'numeric' })}</b><small>${fmt(j.date, { month: 'short' })}</small></div><div><b style="font-weight:500">${esc(B.JOB_TYPES[j.type]?.label || (j.type === 'note' ? j.note || 'Field work' : j.type))}</b>${j.approved ? ' <span class="pill okpill">Approved</span>' : j.needsApproval ? ' <span class="pill warnpill">Needs approval</span>' : D.needsLook(j) ? ' <span class="pill">Waiting for approval</span>' : ''}${j.query && !j.query.reply ? ` <span class="pill warnpill">Question: ${esc(j.query.msg)}</span>` : ''}${what ? `<div class="small muted">${esc(what)}</div>` : ''}<div class="small muted">${esc(j.by || '')}${j.note ? ` · ${esc(j.note)}` : ''}</div></div><button class="x" data-void="${j.id}" aria-label="Remove ${esc(B.JOB_TYPES[j.type]?.label || '')} record from ${fmt(j.date)}">✕</button></li>`;
     }).join('')}</ul>`;
   }
   function workPanel(f) {
@@ -429,6 +455,7 @@ export function createFarm(api) {
         <a class="btn lime" href="#log">${ICON.sprout}Log a record</a>
         <button class="btn" data-act="add-job">${ICON.plus}Record work</button>
       </div>
+      <a class="btn" href="#guide">${ICON.list}${esc(P.label)} guide: programme, pests, harvest</a>
     </div>
     <footer class="src">Weather: ${esc((wx?.sources || []).join(', '))}. After the forecast, the season is run with each of the last ${est.nYears} years. Heat units from ${P.temps.base}°C, rising to ${P.temps.opt}°C.</footer>`;
   }

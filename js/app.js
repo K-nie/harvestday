@@ -13,6 +13,7 @@ import { createOfficer, OFFICER_ROUTES } from './officer-ui.js';
 import * as Crops from './crops.js';
 import { createFarm, FARM_ROUTES, ROLES, CROP_ICON, TEAM_ROLES } from './farm-ui.js';
 import { createDash } from './dash-ui.js';
+import { createGuide } from './guide-ui.js';
 
 export const APP_NAME = 'HarvestDay';
 
@@ -170,7 +171,7 @@ function render() {
   paintScene(f, r !== 'home');
   const v = $('#view');
   if (!f || (off && f.example && !state.fields.some((x) => !x.example))) { if (off) { location.hash = '#farms'; return; } location.hash = '#start'; return; }
-  const views = { home: viewHome, log: viewLog, plan: viewPlan, ask: viewAsk, photos: Walk.viewPhotos };
+  const views = { home: viewHome, log: viewLog, plan: viewPlan, ask: viewAsk, photos: Walk.viewPhotos, guide: (x) => guideUI.viewGuide(x) };
   if (!Crops.isMaize(f) && r === 'photos') { location.hash = '#log'; return; }
   const farmerHome = !off && !team() && (r === 'home' || !views[r]) && !f.example;
   let body = (views[r] || viewHome)(f);
@@ -433,6 +434,7 @@ function viewHome(f) {
       <a class="btn lime" href="#photos">${I.cam}Photo walk</a>
       <a class="btn" href="#log">${I.sprout}Log a record</a>
     </div>
+    ${f.example ? '' : '<a class="btn" href="#guide">Maize guide: programme, pests, harvest</a>'}
   </div>
   <footer class="src">Weather: ${esc((ctx.wx.sources || []).join(', '))}. Soil: ${esc(ctx.wx.soil?.src || '')}${ctx.wx.soil?.awc ? `, about ${ctx.wx.soil.awc} mm of water per metre` : ''}. After the forecast, the season is run with each of the last ${est.nYears} years.${ctx.siteBias ? ` Warmth correction learnt from ${ctx.siteBias.n === 1 ? 'one earlier season' : `${ctx.siteBias.n} earlier seasons`} on this phone within 40 km.` : ''}<br><button class="linkbtn src-more" data-act="about">How this works</button></footer>`;
 }
@@ -878,6 +880,7 @@ const binders = {
   },
   photos(f) { Walk.bindPhotos(f); },
   home(f) { farm.bindCropHome($('#view'), f); },
+  guide(f) { guideUI.bindGuide($('#view'), f); },
   ask(f) {
     if (pendingQ) { const q = pendingQ; pendingQ = null; setTimeout(() => ask(q)); }
     const ask = (q) => {
@@ -1045,6 +1048,7 @@ const dash = createDash({
   APP_NAME, esc, fmt, fmtRange, toast, openSheet, closeSheet, localToday, openField, route, render, persist, saveFile, active,
   state: () => state, uid: Store.uid,
 }, farm);
+const guideUI = createGuide({ esc, fmt, toast, localToday, persist, render, uid: Store.uid, state: () => state }, farm);
 
 // ---------- boot ----------
 Walk.init({
